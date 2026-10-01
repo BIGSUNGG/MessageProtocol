@@ -1,0 +1,266 @@
+---
+name: messageprotocol
+description: User guide for the MessageProtocol (DS_MessageProtocol) NuGet library — source-generated binary message serialization for .NET and Unity. Use when writing or debugging code in a project that consumes MessageProtocol: declaring [Message] types, calling MessageSerializer, fixing MSGPROT compile diagnostics or runtime exceptions (InvalidDataException etc.), or using advanced features such as SerializePooled, generic constructions, manual registration, nesting-depth caps, and the Unity/netstandard2.1 profile.
+---
+
+# MessageProtocol — Agent User Guide
+
+How an agent should **use** the MessageProtocol library from a consuming project (game server, Unity client, any .NET app). This is not the library's source guide — it is the library user's manual: every public feature, how to call it correctly, what breaks when misused, and which knobs exist beyond the basics.
+
+## Overview
+
+MessageProtocol is a source-generated binary message serialization library for allocation-sensitive applications (game servers, real-time networking).
+
+- **Model**: you declare message types with attributes; a Roslyn source generator emits `Serialize` / `Deserialize` implementations at compile time. The runtime `MessageSerializer` class provides registration, dispatch, and pooled-buffer hot paths.
+- **Packages** (NuGet):
+  - `MessageProtocol` — main package; the single entry point for applications. Contains the Core runtime DLL and pulls in the CodeGenerator.
+  - `MessageProtocol.Core` — runtime API only (`MessageSerializer`, message contracts). Use when you don't need generated code.
+  - `MessageProtocol.CodeGenerator` — standalone Roslyn analyzer/source generator for advanced/fine-grained reference scenarios. Its entry type `MessageCodeGenerator` is an `IIncrementalGenerator` — reference it manually only when you are not consuming the generator through the main package.
+- **Targets**: `netstandard2.1` (Unity-compatible) and `net6.0+`.
+- **Wire format**: compact binary headers (1–7 bytes) + little-endian payload, strict UTF-8 strings.
+- **Namespaces**: attributes and enums live in `MessageProtocol`; the serializer lives in `MessageProtocol.Serialize`.
+
+Use it when you control both peers of a protocol and want the fastest, lowest-allocation serialization with a built-in message header (framing + type check). Do **not** expect schema evolution, `Dictionary<,>` members, or nullable value types — all rejected at compile time by design.
+
+## Quick Start
+
+```bash
+dotnet add package MessageProtocol
+```
+
+```csharp
+using MessageProtocol;
+
+[Message(MessageKind.Standalone, 1)]
+public partial class PlayerSpawn
+{
+    public int PlayerId { get; set; }
+    public string? Name { get; set; }
+    public List<int>? Inventory { get; set; }
+}
+```
+
+```csharp
+using MessageProtocol.Serialize;
+
+var msg = new PlayerSpawn { PlayerId = 7, Name = "host", Inventory = new List<int> { 1, 2, 3 } };
+
+byte[] bytes = MessageSerializer.Serialize(msg);                    // byte[] path
+var decoded = MessageSerializer.Deserialize<PlayerSpawn>(bytes);    // generic path
+
+using (var pooled = MessageSerializer.SerializePooled(msg))         // pooled hot path
+{
+    // pooled.Span / pooled.Length — same wire bytes as Serialize
+} // Dispose returns the buffer to the ArrayPool
+```
+
+Generated message types **register themselves** on module load via a generated `[ModuleInitializer]` — no manual registration is needed. `[Message]` with no arguments infers the message kind from the hierarchy and derives the ID from the type's full-name hash.
+
+## Declaring Messages
+
+### The `[Message]` attribute (`MessageAttribute`)
+
+`[Message(MessageKind kind = Automatic, uint id = 0, MessageCategory category = Category0)]` is the single entry point for kind, ID, and category:
+
+| `MessageKind` | Meaning |
+| -------------- | ------- |
+| `Automatic` (default) | Kind inferred from the hierarchy: `Child` if an ancestor is a message, `Parent` if it has `[Message]`-derived types in the same compilation, `Standalone` otherwise |
+| `Standalone` | Independent message — 4-byte header |
+| `Parent` | Top of an inheritance hierarchy |
+| `Child` | Requires a `Parent` (or `[Message]`) base; manual id must not be 0 |
+| `NonId` | Message without an ID — 1-byte header; must not take `id`/`category` arguments (MSGPROT018) |
+
+Rules:
+
+- **ID**: `0 .. 2^24-1`. Omitting `id` (or passing 0) derives it from the FNV-1a 24-bit hash (`MessageIdHash`) of the type's full name. A manual 0 is impossible — 0 means "omitted".
+- **Category**: the header's low nibble, `MessageCategory.Category0`..`Category15`. Always pass a **single named member** — see Cautions for the flags trap.
+- **`partial` is mandatory** (MSGPROT001, MSGPROT002 for containing types).
+- Hierarchy rules: every element must have a root (MSGPROT003); a root must not inherit another root (MSGPROT004).
+- The composed wire MessageId (flags + category + value) must be **unique across your protocol** (MSGPROT014).
+
+```csharp
+[Message(MessageKind.Parent, 10, MessageCategory.Category3)]
+public partial class ShapeRoot { public string? Name { get; set; } }
+
+[Message(MessageKind.Child, 11)]
+public partial class Circle : ShapeRoot { public double Radius { get; set; } }
+```
+
+### `[GenericMessage]` (`GenericMessageAttribute`) — closing generic messages
+
+A generic message class is itself not serializable; declare the closed constructions you need. Repeatable, attachable to the declaration or any carrier type:
+
+```csharp
+[Message(40)]
+[GenericMessage(typeof(Envelope<PlayerSpawn>), ClassId = 1)]
+[GenericMessage(typeof(Envelope<Circle>), ClassId = 2)]
+public partial class Envelope<T>
+{
+    public T? Value { get; set; }
+    public string? Note { get; set; }
+}
+```
+
+- `ClassId` is required, range `1 .. 2^24-1`, written as 3 bytes after the header MessageId (7-byte header total).
+- Declared constructions auto-register under their `(MessageId, ClassId)` key at module load, so object dispatch works on both sides.
+- Serializing an **undeclared** construction throws at runtime.
+- Duplicate `(MessageId, ClassId)` keys across declarations are a compile error (MSGPROT015).
+
+### `[MessageInclude]` / `[MessageIgnore]` (`MessageIncludeAttribute` / `MessageIgnoreAttribute`)
+
+- `[MessageIncludeAttribute]` — include a **non-public** member in serialization.
+- `[MessageIgnoreAttribute]` — exclude a member from serialization.
+
+### Supported member types
+
+| Category | Supported |
+| -------- | --------- |
+| Primitives | `bool`, `byte`, `sbyte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `float`, `double`, `decimal`, `char` |
+| String | `string` (nullable allowed) |
+| Enums | Serialized as their underlying primitive |
+| Collections | 1-D `T[]`, `List<T>`, `IList<T>` (element types follow these rules recursively); `byte[]` as raw length + contents |
+| Nested messages | Serializable objects as members (object graph) |
+| Polymorphic members | **Abstract** message-typed members — the concrete element is written with its header, so the receiver restores the exact derived type |
+| References | Cyclic and shared references round-trip via object-ID back-references (no infinite loops, identity preserved) |
+
+Anything else (`Dictionary<,>`, nullable value types, …) is rejected with MSGPROT006 — nothing is silently skipped. Members must have a setter the generator can call (get-only / init-only / read-only fail with MSGPROT011) and the message type must be concrete with a parameterless constructor (abstract types and positional records fail with MSGPROT010).
+
+**Serialization order = wire order**: members are written in declaration order, base-class chain first (root down). This order is part of wire compatibility — never reorder members of a shipped message type.
+
+## Runtime API (`MessageSerializer`)
+
+| API | Purpose |
+| --- | ------- |
+| `Serialize<T>(T)` | Generic cached path — no runtime-type dispatch, no boxing. Hot path. |
+| `Serialize<T>(T, ref MessageBufferWriter)` | Serialize into an existing writer. |
+| `Serialize(object)` / `SerializeToWriter(object, ref …)` | Runtime-type dispatch — use for polymorphism (base variable holding a derived instance). |
+| `SerializePooled<T>(T)` / `SerializePooled(object)` | ArrayPool-backed result (`PooledBuffer`) — lowest allocation. See Advanced. |
+| `Deserialize<T>(byte[] \| ReadOnlySpan<byte> \| ReadOnlyMemory<byte>)` | Generic typed deserialization. |
+| `Deserialize<T>(ref MessageBufferReader)` | Deserialize from a reader mid-stream. |
+| `Deserialize(byte[] \| ReadOnlySpan<byte> \| ReadOnlyMemory<byte>)` | Object dispatch by header MessageId. ID-carrying messages only — `NonId` frames are rejected with `InvalidDataException`. |
+| `DeserializeExact<T>(...)` / `DeserializeExact(ReadOnlySpan<byte>)` | Strict variants — leftover bytes after the message fail with `InvalidDataException` instead of being tolerated as transport padding. |
+| `DeserializeFromReader(ref MessageBufferReader)` | Object dispatch from a reader. |
+| `RegisterHasIdMessage<T>()` / `RegisterNonIdMessage<T>()` | Manual registration, including delegate overloads for hand-written serializers. |
+| `RegisterType(Type)` | Reflection-based registration for manual implementations. |
+| `RegisterGenericConstruction<T>(classId)` / `GetGenericClassId<T>()` | Generic construction registry (manual scenarios / lookup; 0 = unregistered). |
+
+Choose the **generic** path when the static type is known (fastest, no boxing); choose the **object** path only when you genuinely need runtime-type dispatch (base-typed variables, routing by wire ID).
+
+## Exceptions & Errors
+
+### Compile-time diagnostics (MSGPROT001–018)
+
+The generator reports misuse at compile time. Codes 007 and 009 are unassigned. All are errors except MSGPROT012 (warning).
+
+| Code | Cause | Fix |
+| ---- | ----- | --- |
+| MSGPROT001 | Message type is not `partial` | Add `partial` |
+| MSGPROT002 | A containing (nested) type is not `partial` | Make all enclosing types `partial` |
+| MSGPROT003 | Element message has no root message in its hierarchy | Inherit a `[Message]` root |
+| MSGPROT004 | Root message inherits another root | Only one root per hierarchy |
+| MSGPROT005 | Attribute value out of range | `id`/`ClassId` must be `0 .. 2^24-1` (16777215) |
+| MSGPROT006 | Unsupported member type (e.g. `Dictionary<,>`, nullable value type) | Change the member type or `[MessageIgnore]` it |
+| MSGPROT008 | Invalid `[GenericMessage]` declaration | Check `typeof(...)` construction and `ClassId` |
+| MSGPROT010 | Type not constructible (abstract or positional record) | Use a concrete type with a parameterless constructor |
+| MSGPROT011 | Member has no assignable setter (get-only/init-only/read-only) | Add a setter; use a settable property or field |
+| MSGPROT012 ⚠ | Member's static type is a **non-abstract** message type with derived types — derived-only members are **silently dropped** when serializing through the base type | Declare the base `abstract` (runtime dispatch), declare the member as the concrete type, or send via `Serialize(object)` |
+| MSGPROT013 | `MessageCategory` value outside 0–15 (would be silently masked and change the wire ID) | Use a valid `Category0..Category15` member |
+| MSGPROT014 | Duplicate wire MessageId (flags + category + 24-bit value all contribute) | Change the id or category so the composed wire ID is unique |
+| MSGPROT015 | Duplicate generic runtime key `(MessageId, ClassId)` | Use a different `ClassId` or a different `MessageId` |
+| MSGPROT016 | Two types' full-name hashes collide on the same wire MessageId | Rename one type or assign an explicit `[Message(id: …)]` |
+| MSGPROT017 | A child's full-name hash resolved to 0 (reserved) | Rename the type or assign an explicit id |
+| MSGPROT018 | `[Message]` arguments don't match the kind (e.g. `NonId` with `id`/`category`) | Remove the extra arguments |
+
+### Runtime exceptions
+
+| Exception | Thrown when | Fix |
+| --------- | ----------- | --- |
+| `InvalidDataException` | Deserializing hostile/corrupt data: foreign-type bytes, forged headers, out-of-range reference tags, invalid UTF-8, negative string-length prefixes (other than the `-1` null marker), invalid `decimal` flags, nesting depth exceeded on read, trailing bytes with `DeserializeExact`, or a `NonId` frame passed to object dispatch | Treat as protocol corruption — validate transport framing; for `NonId` use `Deserialize<T>`; for expected trailing padding use plain `Deserialize` |
+| `InvalidOperationException` | Nesting depth exceeded on **write**; duplicate registration of the same type (`RegisterType`/manual registration); serializing an **undeclared generic construction**; invalid attribute constructor arguments (e.g. `ClassId = 0`, id > 2^24-1); a manually registered type missing its contract members | Raise the depth cap on the writer; register the construction with `[GenericMessage]`; fix the attribute arguments |
+| `KeyNotFoundException` | Object dispatch (`Deserialize(byte[])`) on a header MessageId that is not registered (message from another protocol/version, or type never registered) | Ensure both sides register the type; check protocol version match |
+| `EndOfStreamException` | Buffer ends mid-message, or a collection length prefix exceeds the remaining buffer (truncated frame) | Fix transport framing / message-length prefixing |
+| `ArgumentException` / `ArgumentNullException` / `ArgumentOutOfRangeException` | Null message or buffer arguments; invalid capacity/depth values passed to writers/readers | Fix the call arguments |
+| `TypeInitializationException` (at first serializer use) | Module-load auto-registration failed — most commonly a cross-assembly duplicate wire MessageId that compile-time analysis could not see | Reconcile ids across assemblies; the inner exception names the colliding type |
+
+**Security posture**: deserialization rejects untrusted input at the entry point by design — it throws rather than quietly reinterpreting bytes. Do not catch-and-ignore `InvalidDataException` from peers; treat it as a protocol violation.
+
+## Cautions — misuse patterns
+
+- **`SerializePooled` returns a pooled buffer you must dispose.** `PooledBuffer` owns a rented buffer; call `Dispose` after use or the buffer leaks from the pool. `Dispose` is idempotent and safe on struct copies (copies share one ownership holder — the pool return happens exactly once). Do not keep the buffer alive past the send.
+- **Category is a single nibble, not real flags.** `MessageCategory` is `[Flags]`-style, but `Category1 | Category4` is interpreted as *a different single category* on the wire. Always pass one named member.
+- **MSGPROT012 is a silent data-loss trap.** A member typed as a concrete (non-abstract) message base writes the declared base only — derived members vanish without any exception. Heed the warning.
+- **No schema evolution.** Member layout is frozen once shipped: both peers must agree on member set *and order* (base chain first, then declaration order). Adding/removing/reordering members desynchronizes peers. If you need trailing bytes to fail loudly during migration testing, use `DeserializeExact`.
+- **`NonId` messages cannot be routed by object deserialization.** `MessageSerializer.Deserialize(bytes)` handles ID-carrying messages only; use `Deserialize<T>` for `NonId` frames.
+- **Don't combine the depth cap asymmetrically.** If you raise the nesting-depth cap for legitimately deep graphs, raise it on **both** peers — writes throw `InvalidOperationException`, reads throw `InvalidDataException` when the shared cap is exceeded.
+- **Never reorder members of a shipped message** (see wire order above); treat declaration order as part of the protocol.
+
+## Advanced
+
+### Pooled hot path (`SerializePooled` + `PooledBuffer`)
+
+`SerializePooled<T>` returns a `PooledBuffer` (ArrayPool-backed `IDisposable` struct). Same wire bytes as `Serialize`, but ~32 B allocated instead of ~104 B (it also skips the exact-size result copy on large payloads). Members: `Span` access, `Length`, `ToArray()`, `FromRented(...)`, idempotent `Dispose()` (`Empty` exists but is obsolete — prefer `Span`/`ToArray`). Pattern:
+
+```csharp
+using (var pooled = MessageSerializer.SerializePooled(msg))
+{
+    transport.Send(pooled.Span.Slice(0, pooled.Length));
+}
+```
+
+Use it in allocation-sensitive send loops; use plain `Serialize<T>` everywhere else (it returns an exactly-sized `byte[]` you own).
+
+### Nesting-depth caps (writer and reader)
+
+Object graphs have a per-buffer nesting cap — default **64** on both read and write (`MessageBufferReader.DefaultMaxNestingDepth`). It guards against stack overflows from deep or cyclic graphs. For legitimately deep graphs, raise the cap on **both sides**:
+
+```csharp
+var reader = new MessageBufferReader(buffer, maxNestingDepth);              // read side
+var writer = MessageBufferWriter.Create(initialCapacity, maxNestingDepth);  // write side
+```
+
+Exceeding the cap throws `InvalidDataException` on read, `InvalidOperationException` on write.
+
+### Raw reader/writer streaming
+
+For custom framing, write/read payloads directly:
+
+- `MessageBufferWriter` (obtain via `MessageBufferWriter.Create(initialCapacity)`): `Write*` per primitive, `WriteString`, `PatchInt32(offset, value)` for back-patching lengths, then `ToPooledBuffer()`, `ToArray()`, or `Dispose()`.
+- `MessageBufferReader` (a `ref struct` over `ReadOnlySpan<byte>`): `Read*` per primitive, `ReadString()`, `ReadBytes(length)`, `Skip(count)`, `Position`, `Remaining`, `UnreadSpan`, `EnterNestedObject()` / `LeaveNestedObject()` for depth tracking.
+
+### Generic constructions — manual control
+
+Beyond `[GenericMessage]`: `RegisterGenericConstruction<T>(classId)` registers a closed construction at runtime, `GetGenericClassId<T>()` looks up the ClassId (0 = unregistered). A registered construction requires `public static uint MessageId` and `public static T Deserialize(ref MessageBufferReader)` on the type — the generator normally emits both. Object dispatch keys constructions by `(MessageId, ClassId)`.
+
+### Manual message implementations (no generator)
+
+You can hand-write a serializable type and register it — useful when the generator is unavailable or for interop:
+
+1. Implement the contract shape on the type: `public static void Serialize(T, ref MessageBufferWriter)`, `public static byte[] Serialize(T)`, `public static T Deserialize(ref MessageBufferReader)`, `public static T Deserialize(byte[])` — plus `public static uint MessageId { get; }` for ID messages. Mark the type `IMessageSerializable<T>` (or `IHasIdMessageSerializable<T>` for ID messages). The interface is an empty marker (no static abstracts) so it works on netstandard2.1.
+2. Register: `RegisterHasIdMessage<T>()`, `RegisterNonIdMessage<T>()`, or reflection-based `RegisterType(Type)`. Delegate overloads of `RegisterHasIdMessage<T>` accept your delegates directly.
+3. **You write the header yourself** in manual implementations: header byte first (`MessageWireFormat.ComposeHeaderByte`), then the 3-byte **big-endian** (most-significant byte first) MessageId value.
+
+Duplicate registration of the same type throws `InvalidOperationException`.
+
+### Serialization contexts (custom serializers)
+
+Inside hand-written `Serialize`/`Deserialize` implementations, `SerializeContext` and `DeserializeContext` carry the shared/cyclic reference bookkeeping: `SerializeContext.TryGetObjectId(object, out int)` / `RegisterObject(object)` and `DeserializeContext.RegisterNewObject(object)` / `GetObject(int)`. `MessageSerializer.ReferenceKind` enumerates the reference tags written for shared vs. new objects. Use them exactly symmetrically or references will not round-trip.
+
+### Low-level wire types
+
+Touch these only for custom framing tools, wire inspectors, or manual implementations:
+
+- `MessageWireFormat` — header sizes (`NonIdHeaderSize` 1, `IdHeaderSize` 4, `GenericIdHeaderSize` 7), masks, and helpers: `ComposeHeaderByte(flags, category)`, `ComposeMessageId(flags, category, value)`, `GetFlags`, `GetCategory`, `HasEmbeddedMessageId`, `IsGenericMessage`.
+- `MessageFlag` — the header's high-nibble flags: `NonIdMessage`, `Standalone`, `Parent`, `Child`, `IdMessage` (the three ID-bearing kinds), `Generic` (reserved flag-nibble value 0 — `MessageWireFormat.IsGenericMessage(headerByte)` recognizes generic messages by it, then the 3 ClassId bytes select the construction).
+- `MessageIdHash` — the FNV-1a 24-bit hash (constants `OffsetBasis`, `Prime`) that derives IDs from full names.
+
+Header layouts: byte 0 = flags (high nibble) + category (low nibble); ID messages append a 3-byte **big-endian** MessageId value; generic messages append a further 3-byte **big-endian** ClassId. Payload is little-endian; strings are strict UTF-8 with a signed length prefix (`-1` = null).
+
+### Auto-registration mechanics
+
+Generated code emits a `[ModuleInitializer]` per assembly that registers every declared message and construction at first load — the polyfill `ModuleInitializerAttribute` ships in the Core package for older toolchains. Consequences: no registration code is needed in normal apps; a bad registration (e.g. cross-assembly duplicate wire ID) surfaces as `TypeInitializationException` on first use, not at the call site.
+
+### Unity / netstandard2.1 profile
+
+- Unity Package Manager doesn't consume NuGet directly — restore via NuGetForUnity / a local feed, or copy the built `netstandard2.1` DLLs.
+- Since 3.2.0 the generator references Roslyn 4.3 (bundled with Unity 6), so standard packages work in Unity without special builds.
+- On runtimes without `CollectionsMarshal`, the generator emits a fallback path (slower but allocation-equivalent). `Serialize`/`Deserialize`/`SerializePooled` behave identically; only raw throughput differs slightly.

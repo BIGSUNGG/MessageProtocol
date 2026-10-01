@@ -2,6 +2,17 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-09-30 (2) (공개 API 변경 → Skills 반영 규칙 — AGENTS.md)
+
+- **AGENTS.md 핵심 원칙 1(문서 우선)에 "Skills 갱신" 규칙 추가** — 공개 API(공개 타입·메서드·MSGPROT 진단·예외 동작)를 추가·수정·제거했을 때는 같은 세션에서 `skills/messageprotocol/SKILL.md` 에도 반영. 트리거는 README 갱신 규칙과 동일한 공개 API 변경 기준. 결정 배경·기각된 대안(절차+훅 방식): [ADR-0009](../05-Decisions/ADR-0009-Skills-Sync-Rule.md)
+- 메커니즘은 AGENTS.md 한 곳만 — doc-sync 스킬·HARNESS.md·doc-guard.ts 는 사용자 결정으로 미수정(HARNESS.md 자체 규약과의 편차 포함, ADR-0009 에 기록). reviewer 검토 생략(사용자 결정).
+
+## 2026-09-30 (1) (에이전트용 사용자 매뉴얼 스킬 신설)
+
+- **`skills/messageprotocol/SKILL.md` 신설** — 라이브러리 소비자(다른 프로젝트에서 MessageProtocol 을 쓰는 에이전트) 관점의 영어 사용자 매뉴얼 스킬. pi·Codex·Claude Code 호환 SKILL.md 형식(YAML frontmatter).
+- 구성: Overview / Quick Start / Declaring Messages(전체 속성·지원 멤버 타입) / Runtime API / Exceptions & Errors(MSGPROT001–018 전수 + 런타임 예외 원인→해결) / Cautions(오용 패턴) / Advanced(풀링·중첩 깊이 상한·제네릭 구성 수동 제어·수동 구현·컨텍스트·저수준 와이어 타입·Unity 프로필). 공개 API 전수(Source/ public 타입 18종) 기준 작성.
+- 라이브러리 코드·와이어 포맷·공개 API 무변경 — 신규 문서 아티팩트만 추가. README 미갱신(라이브러리 기능 변경 없음). CONTEXT.md 저장소 섹션에 `skills/` 한 줄 반영.
+
 ## 2026-09-22 (1) (3.2.1 — 코드 주석 영어화, 라이브러리 소비자 접근성)
 
 - **버전 3.2.0 → 3.2.1** (패밀리 범프, 저장소 관례) — 패키지에 실리는 XML doc·주석·메타데이터 텍스트 전반의 변경이므로 패치 범프. 결정 배경·내용: [ADR-0008](../05-Decisions/ADR-0008-English-Code-Comments.md)

@@ -3,7 +3,7 @@ project: DS_MessageProtocol
 type: context
 status: stable
 tags: [ai, context]
-updated: 2026-09-22
+updated: 2026-09-30
 ---
 
 # CONTEXT — DS_MessageProtocol
@@ -22,6 +22,7 @@ updated: 2026-09-22
 - 제품: `Source/` (Core · CodeGenerator · MessageProtocol · Shared)
 - 테스트: `Test/` (MessageProtocol.Tests `net8.0;net9.0` · NetStandardFixtures `netstandard2.1` — `CollectionsMarshal` 이 없는 Unity 호환 프로필에서 생성된 폴백 코드를 실행으로 검증하는 픽스처 어셈블리 · Benchmarks `net9.0`)
 - 인수 조건: `Sandbox/MessageProtocol.Sandbox` (실행 시나리오, 통과 시 종료 코드 0)
+- 에이전트용 사용자 매뉴얼: `skills/messageprotocol/` (라이브러리 소비자 에이전트용 SKILL.md — 영어, pi·Codex·Claude Code 호환)
 - 참조 구현: `Legacy/` (v1 전체 + 구 문서 `Legacy/Document/`)
 
 ## 읽을 순서
