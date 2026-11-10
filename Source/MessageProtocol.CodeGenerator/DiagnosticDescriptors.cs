@@ -65,7 +65,9 @@ namespace MessageProtocol.CodeGenerator
         public static readonly DiagnosticDescriptor UnconstructibleMessageType = new(
             id: "MSGPROT010",
             title: "Message type must be constructible",
-            messageFormat: "Message type '{0}' cannot be deserialized: it must be a concrete type with a parameterless constructor (abstract types and positional records are not supported)",
+            // ref structs are included because a ref struct cannot implement the generated serialization interfaces or be
+            // used as a generic type argument, so the generated partial cannot compile.
+            messageFormat: "Message type '{0}' cannot be deserialized: it must be a concrete, non-ref type with a parameterless constructor (abstract types, positional records and ref structs are not supported)",
             category: Category,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
@@ -130,6 +132,22 @@ namespace MessageProtocol.CodeGenerator
             id: "MSGPROT018",
             title: "[Message] constructor arguments do not match the declared kind",
             messageFormat: "Type '{0}' has invalid [Message] usage: {1}",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor MessageTypeNotAccessibleAtModuleLevel = new(
+            id: "MSGPROT019",
+            title: "Message type must be accessible at the module level",
+            messageFormat: "Message type '{0}' cannot be registered automatically: it (or one of its containing types) is declared private, protected or private protected, so the generated [ModuleInitializer] method would not be accessible at the module level (CS8814) and the generated partial would not compile. Declare the message type and its containing types public or internal, or register the type manually with MessageSerializer.RegisterType.",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor MemberNameCollidesWithGeneratedMember = new(
+            id: "MSGPROT020",
+            title: "Message member name collides with a generated member",
+            messageFormat: "Message type '{0}' declares member '{1}', which collides with the generated member '{2}' emitted into the same partial declaration (CS0102/CS0111 inside generated code). Rename the member — the generator emits MessageId, Initialize, Serialize, Deserialize and the __-prefixed payload helpers.",
             category: Category,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);

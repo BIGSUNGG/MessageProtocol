@@ -16,7 +16,8 @@ namespace MessageProtocol.CodeGenerator.Generate
                 SerializationGraph graph,
                 EmitState state)
             {
-                string memberAccess = $"{instanceExpression}.{member.Name}";
+                // EscapedName keeps keyword identifiers verbatim (`@event`) — the symbol name alone would be `event`.
+                string memberAccess = $"{instanceExpression}.{member.EscapedName}";
                 Location location = member.Symbol.Locations.FirstOrDefault() ?? Location.None;
                 return EmitSerializeValue(member.Type, memberAccess, indent, graph, state, location, member.Name);
             }
@@ -29,7 +30,8 @@ namespace MessageProtocol.CodeGenerator.Generate
                 EmitState state,
                 bool isRootType)
             {
-                string memberAccess = $"{instanceExpression}.{member.Name}";
+                // EscapedName keeps keyword identifiers verbatim (`@event`) — the symbol name alone would be `event`.
+                string memberAccess = $"{instanceExpression}.{member.EscapedName}";
                 Location location = member.Symbol.Locations.FirstOrDefault() ?? Location.None;
 
                 if (!IsDeserializableMember(member, isRootType))

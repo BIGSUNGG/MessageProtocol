@@ -1,5 +1,6 @@
 using MessageProtocol.CodeGenerator.Reference;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace MessageProtocol.CodeGenerator.Metadata
 {
@@ -12,6 +13,15 @@ namespace MessageProtocol.CodeGenerator.Metadata
         public bool IsField { get; }
         public bool IsProperty { get; }
         public bool IsMessage { get; }
+
+        /// <summary>
+        /// The member name as it must appear in generated source. A member declared with a keyword identifier
+        /// (<c>public int @event;</c>) is named <c>event</c> on the symbol, so emitting it bare yields
+        /// <c>message.event</c> — a syntax error in code the user cannot edit. The verbatim prefix restores it.
+        /// </summary>
+        public string EscapedName => SyntaxFacts.GetKeywordKind(Name) == Microsoft.CodeAnalysis.CSharp.SyntaxKind.None
+            ? Name
+            : "@" + Name;
 
         public MemberMetadata(ISymbol symbol, AttributeReferences references)
         {

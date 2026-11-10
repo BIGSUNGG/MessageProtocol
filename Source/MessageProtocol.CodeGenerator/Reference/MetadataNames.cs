@@ -10,5 +10,9 @@ namespace MessageProtocol.CodeGenerator.Reference
         public const string MessageSerializableInterface = "MessageProtocol.Serialize.IMessageSerializable`1";
         public const string HasIdMessageSerializableInterface = "MessageProtocol.Serialize.IHasIdMessageSerializable`1";
         public const string GenericMessageAttribute = "MessageProtocol.GenericMessageAttribute";
+
+        // Generated Serialize/Deserialize signatures include these buffers — MSGPROT020 matches user methods against them.
+        public const string MessageBufferWriter = "MessageProtocol.Serialize.MessageBufferWriter";
+        public const string MessageBufferReader = "MessageProtocol.Serialize.MessageBufferReader";
     }
 }

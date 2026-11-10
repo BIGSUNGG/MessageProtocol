@@ -161,7 +161,7 @@ The generator reports misuse at compile time. Codes 007 and 009 are unassigned. 
 | MSGPROT005 | Attribute value out of range | `id`/`ClassId` must be `0 .. 2^24-1` (16777215) |
 | MSGPROT006 | Unsupported member type (e.g. `Dictionary<,>`, nullable value type) | Change the member type or `[MessageIgnore]` it |
 | MSGPROT008 | Invalid `[GenericMessage]` declaration | Check `typeof(...)` construction and `ClassId` |
-| MSGPROT010 | Type not constructible (abstract or positional record) | Use a concrete type with a parameterless constructor |
+| MSGPROT010 | Type not constructible (abstract, positional record, or `ref struct`) | Use a concrete non-ref type with a parameterless constructor |
 | MSGPROT011 | Member has no assignable setter (get-only/init-only/read-only) | Add a setter; use a settable property or field |
 | MSGPROT012 ⚠ | Member's static type is a **non-abstract** message type with derived types — derived-only members are **silently dropped** when serializing through the base type | Declare the base `abstract` (runtime dispatch), declare the member as the concrete type, or send via `Serialize(object)` |
 | MSGPROT013 | `MessageCategory` value outside 0–15 (would be silently masked and change the wire ID) | Use a valid `Category0..Category15` member |
@@ -170,6 +170,8 @@ The generator reports misuse at compile time. Codes 007 and 009 are unassigned. 
 | MSGPROT016 | Two types' full-name hashes collide on the same wire MessageId | Rename one type or assign an explicit `[Message(id: …)]` |
 | MSGPROT017 | A child's full-name hash resolved to 0 (reserved) | Rename the type or assign an explicit id |
 | MSGPROT018 | `[Message]` arguments don't match the kind (e.g. `NonId` with `id`/`category`) | Remove the extra arguments |
+| MSGPROT019 | The type (or a containing type) is `private`/`protected`, so the generated `[ModuleInitializer]` would be a CS8814 error inside code you cannot edit | Make the type and its containers `public`, `internal` or `protected internal` — or register manually with `RegisterType` / `RegisterGenericConstruction` |
+| MSGPROT020 | A user member's name collides with a member the generator also declares (`MessageId`, `Initialize`, `Serialize`, `Deserialize`, or any `__`-prefixed helper) | Rename the member |
 
 ### Runtime exceptions
 

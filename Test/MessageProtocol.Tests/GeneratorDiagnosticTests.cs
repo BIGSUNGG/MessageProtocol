@@ -2139,4 +2139,181 @@ public class GeneratorDiagnosticTests
         Assert.Contains("writer.WriteByte(0x42);", generated);
         Assert.DoesNotContain("MessageId => 0;", generated);
     }
+
+    // ---------- Module-level accessibility for auto-registration (MSGPROT019) ----------
+
+    [Fact]
+    public void MSGPROT019_private_nested_message_is_rejected_instead_of_emitting_cs8814()
+    {
+        // C# 9 requires a module initializer method to be accessible at the module level, so a private nested message
+        // made the generated [ModuleInitializer] a CS8814 error inside code the user cannot edit, with no MSGPROT
+        // diagnostic pointing at the declaration that caused it.
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + """
+            public partial class Handler
+            {
+                [Message(MessageKind.Standalone, 401)]
+                private partial class Ping { public int X { get; set; } }
+            }
+            """ + Footer);
+
+        var reported = Assert.Single(diagnostics, d => d.Id == "MSGPROT019");
+        Assert.Equal(DiagnosticSeverity.Error, reported.Severity);
+        Assert.Contains("Ping", reported.GetMessage());
+        Assert.Contains("module level", reported.GetMessage());           // names the cause
+        Assert.Contains("RegisterType", reported.GetMessage());           // names the manual registration remedy
+        Assert.DoesNotContain("[ModuleInitializer]", generated);
+        Assert.DoesNotContain("partial class Ping", generated);
+        Assert.Empty(compileErrors);                                       // no CS8814
+    }
+
+    [Fact]
+    public void nested_messages_with_public_or_internal_accessibility_are_still_generated()
+    {
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + """
+            public partial class PublicHost
+            {
+                [Message(MessageKind.Standalone, 402)]
+                public partial class PublicNested { public int X { get; set; } }
+            }
+
+            public partial class InternalHost
+            {
+                [Message(MessageKind.Standalone, 403)]
+                internal partial class InternalNested { public int X { get; set; } }
+            }
+            """ + Footer);
+
+        Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("MSGPROT"));
+        Assert.Contains("partial class PublicNested", generated);
+        Assert.Contains("partial class InternalNested", generated);
+        Assert.Contains("[ModuleInitializer]", generated);
+        Assert.Empty(compileErrors);
+    }
+
+    [Fact]
+    public void protected_internal_nested_message_keeps_its_module_level_registration()
+    {
+        // `protected internal` is a union (protected **or** internal), so its internal side is module wide. If the
+        // compiler ever stops accepting that, moving Accessibility.ProtectedOrInternal out of
+        // TypeMetadata.HasModuleLevelAccessibility is the single-line adjustment.
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + """
+            public partial class ProtectedInternalHost
+            {
+                [Message(MessageKind.Standalone, 404)]
+                protected internal partial class ProtectedInternalNested { public int X { get; set; } }
+            }
+            """ + Footer);
+
+        Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("MSGPROT"));
+        Assert.Contains("partial class ProtectedInternalNested", generated);
+        Assert.Empty(compileErrors);
+    }
+
+    // ---------- User member names colliding with generated members (MSGPROT020) ----------
+
+    [Fact]
+    public void MSGPROT020_member_named_MessageId_is_rejected_instead_of_emitting_cs0102()
+    {
+        // The generated `public static uint MessageId` occupies the name slot, so an instance property of the same
+        // name is CS0102 inside generated code with no MSGPROT diagnostic.
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + """
+            [Message(MessageKind.Standalone, 405)]
+            public partial class ChatMessage { public long MessageId { get; set; } }
+            """ + Footer);
+
+        var reported = Assert.Single(diagnostics, d => d.Id == "MSGPROT020");
+        Assert.Equal(DiagnosticSeverity.Error, reported.Severity);
+        Assert.Contains("MessageId", reported.GetMessage());
+        Assert.DoesNotContain("partial class ChatMessage", generated);
+        Assert.Empty(compileErrors);
+    }
+
+    [Fact]
+    public void MSGPROT020_parameterless_Initialize_method_is_rejected_instead_of_emitting_cs0111()
+    {
+        // The generated `internal static void Initialize()` is parameterless, so a parameterless user method has the
+        // same signature (CS0111) — static/instance does not matter.
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + """
+            [Message(MessageKind.Standalone, 406)]
+            public partial class InitializedMessage
+            {
+                public int X { get; set; }
+                public void Initialize() { X = 1; }
+            }
+            """ + Footer);
+
+        var reported = Assert.Single(diagnostics, d => d.Id == "MSGPROT020");
+        Assert.Contains("Initialize", reported.GetMessage());
+        Assert.DoesNotContain("partial class InitializedMessage", generated);
+        Assert.Empty(compileErrors);
+    }
+
+    [Fact]
+    public void members_that_only_resemble_generated_names_are_still_generated()
+    {
+        // `Initialize(int)` is a legal overload of the generated parameterless method, and a member that merely starts
+        // with a reserved name occupies a different name slot — neither is a collision.
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + """
+            [Message(MessageKind.Standalone, 407)]
+            public partial class SafeNamesMessage
+            {
+                public int SerializeCount { get; set; }
+                public int MessageIdValue { get; set; }
+                public void Initialize(int value) { SerializeCount = value; }
+            }
+            """ + Footer);
+
+        Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("MSGPROT"));
+        Assert.Contains("partial class SafeNamesMessage", generated);
+        Assert.Empty(compileErrors);
+    }
+
+    // ---------- ref struct messages (MSGPROT010) and keyword member names ----------
+
+    [Fact]
+    public void MSGPROT010_ref_struct_message_is_rejected_from_generation()
+    {
+        // A ref struct cannot implement the generated serialization interfaces or be used as a generic type argument,
+        // so the generated partial could never compile; every struct used to count as constructible.
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + """
+            [Message(MessageKind.Standalone, 408)]
+            public ref partial struct RefMessage { public int X { get; set; } }
+            """ + Footer);
+
+        var reported = Assert.Single(diagnostics, d => d.Id == "MSGPROT010");
+        Assert.Equal(DiagnosticSeverity.Error, reported.Severity);
+        Assert.Contains("ref struct", reported.GetMessage());
+        Assert.DoesNotContain("__WritePayload", generated);
+        Assert.Empty(compileErrors);
+    }
+
+    [Fact]
+    public void keyword_member_names_are_emitted_verbatim_on_the_write_and_read_paths()
+    {
+        // `public int @event;` is named "event" on the symbol, so the generated access used to be `message.event` —
+        // a syntax error inside generated code. The verbatim `@` prefix must come back on both paths (the write path
+        // uses `message`, the read path assigns to `result`).
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + """
+            [Message(MessageKind.Standalone, 409)]
+            public partial class KeywordMemberTextMessage { public int @event; }
+            """ + Footer);
+
+        Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("MSGPROT"));
+        Assert.Contains("message.@event", generated);
+        Assert.Contains("result.@event", generated);
+        Assert.Empty(compileErrors);
+    }
+
+    [Fact]
+    public void keyword_member_names_round_trip_through_generated_code()
+    {
+        // This assembly is built with the generator, so the fixture exercises real generated code for a verbatim member
+        // name (keyword identifiers survive the whole write/read path, not only compilation).
+        var message = new Fixtures.KeywordMemberMessage { @event = 42, @class = "payload" };
+        var roundTrip = Serialize.MessageSerializer.Deserialize<Fixtures.KeywordMemberMessage>(
+            Serialize.MessageSerializer.Serialize(message));
+
+        Assert.Equal(42, roundTrip.@event);
+        Assert.Equal("payload", roundTrip.@class);
+    }
 }

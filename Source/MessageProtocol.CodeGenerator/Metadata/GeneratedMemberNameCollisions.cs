@@ -1,0 +1,169 @@
+using MessageProtocol.CodeGenerator.Reference;
+using Microsoft.CodeAnalysis;
+
+namespace MessageProtocol.CodeGenerator.Metadata
+{
+    /// <summary>
+    /// Detects user members that occupy a name the generator also declares on the same partial (MSGPROT020).
+    /// The generator adds its members to the message's own partial, so a user field/property named <c>MessageId</c>
+    /// is CS0102 and a user <c>Initialize()</c> is CS0111 — errors inside code the user cannot edit, with no
+    /// MSGPROT diagnostic pointing at the declaration that caused them.
+    /// </summary>
+    /// <remarks>
+    /// The reserved set mirrors what the emitter actually declares (<c>Generate/MessageSerializeCodeEmitter.Define.cs</c>
+    /// and <c>…Method.cs</c>): <c>MessageId</c>, <c>Initialize</c> (only when a module initializer is emitted),
+    /// <c>Serialize</c>/<c>Deserialize</c>, and the <c>__WritePayload_…</c>/<c>__PopulatePayload_…</c>/<c>__ReadPayload_…</c>/
+    /// <c>__CreateInstance_…</c> helpers. Names that merely *could* collide through overloading are not reserved —
+    /// <c>Serialize</c>/<c>Deserialize</c> are only rejected when the user signature duplicates a generated overload,
+    /// because any other shape is a legal overload.
+    /// </remarks>
+    internal static class GeneratedMemberNameCollisions
+    {
+        public const string MessageIdName = "MessageId";
+        public const string InitializeName = "Initialize";
+        public const string SerializeName = "Serialize";
+        public const string DeserializeName = "Deserialize";
+
+        /// <summary>Prefix of every generated payload helper method — reserved for the generator.</summary>
+        public const string HelperPrefix = "__";
+
+        /// <summary>Description of the reserved-name collision passed to MSGPROT020 when a <c>__</c> name is used.</summary>
+        const string HelperMemberDescription = "__WritePayload_…/__PopulatePayload_… (payload helpers)";
+
+        /// <summary>
+        /// Finds the first declared member whose name collides with a generated member.
+        /// <paramref name="emitsModuleInitializer"/> must be the type's auto-registration capability — <c>Initialize</c>
+        /// is only generated when a module initializer is emitted (generic declarations never emit one).
+        /// </summary>
+        public static bool TryFindCollision(
+            INamedTypeSymbol typeSymbol,
+            bool emitsModuleInitializer,
+            out ISymbol collidingMember,
+            out string generatedMemberName)
+        {
+            foreach (var member in typeSymbol.GetMembers())
+            {
+                // Explicit interface implementations live in their own name slot (`void IFoo.Serialize()` cannot
+                // collide with the generated `Serialize`), and their symbol name carries the interface prefix.
+                if (member is IMethodSymbol { ExplicitInterfaceImplementations.Length: > 0 })
+                {
+                    continue;
+                }
+
+                string name = member.Name;
+
+                // The `__` prefix is reserved for the generated payload helper methods. Reserving the whole prefix
+                // (instead of the four exact helper names) keeps the check independent of the per-type helper suffix.
+                if (name.StartsWith(HelperPrefix, System.StringComparison.Ordinal))
+                {
+                    collidingMember = member;
+                    generatedMemberName = HelperMemberDescription;
+                    return true;
+                }
+
+                // MessageId is always emitted as a static property and Initialize as a parameterless static method:
+                // any user member with that name is a duplicate definition, whatever its kind.
+                if (name == MessageIdName)
+                {
+                    collidingMember = member;
+                    generatedMemberName = MessageIdName;
+                    return true;
+                }
+
+                if (emitsModuleInitializer && name == InitializeName && IsCollidingWithModuleInitializer(member))
+                {
+                    collidingMember = member;
+                    generatedMemberName = InitializeName;
+                    return true;
+                }
+
+                // Serialize/Deserialize: a non-method member (field/property/event/nested type) always collides, while a
+                // method only collides when its parameter list duplicates a generated overload.
+                if (name == SerializeName)
+                {
+                    bool collides = member is IMethodSymbol serializeMethod
+                        ? CollidesWithGeneratedSerialize(serializeMethod, typeSymbol)
+                        : true;
+                    if (collides)
+                    {
+                        collidingMember = member;
+                        generatedMemberName = SerializeName;
+                        return true;
+                    }
+                }
+                else if (name == DeserializeName)
+                {
+                    bool collides = member is IMethodSymbol deserializeMethod
+                        ? CollidesWithGeneratedDeserialize(deserializeMethod)
+                        : true;
+                    if (collides)
+                    {
+                        collidingMember = member;
+                        generatedMemberName = DeserializeName;
+                        return true;
+                    }
+                }
+            }
+
+            collidingMember = null!;
+            generatedMemberName = string.Empty;
+            return false;
+        }
+
+        /// <summary>
+        /// The generated method is <c>internal static void Initialize()</c>: a parameterless user method (static or
+        /// instance) is CS0111, and any other member kind is CS0102. A method with parameters is a legal overload.
+        /// </summary>
+        static bool IsCollidingWithModuleInitializer(ISymbol member)
+        {
+            return member is not IMethodSymbol method || method.Parameters.Length == 0;
+        }
+
+        /// <summary>Generated overloads: <c>Serialize(T)</c> and <c>Serialize(T, ref MessageBufferWriter)</c>.</summary>
+        static bool CollidesWithGeneratedSerialize(IMethodSymbol method, INamedTypeSymbol messageType)
+        {
+            var parameters = method.Parameters;
+
+            if (parameters.Length == 1)
+            {
+                return SymbolEqualityComparer.Default.Equals(parameters[0].Type, messageType);
+            }
+
+            return parameters.Length == 2
+                && SymbolEqualityComparer.Default.Equals(parameters[0].Type, messageType)
+                && parameters[1].RefKind == RefKind.Ref
+                && IsNamedType(parameters[1].Type, MetadataNames.MessageBufferWriter);
+        }
+
+        /// <summary>Generated overloads: <c>Deserialize(ref MessageBufferReader)</c> and <c>Deserialize(byte[])</c>.</summary>
+        static bool CollidesWithGeneratedDeserialize(IMethodSymbol method)
+        {
+            var parameters = method.Parameters;
+            if (parameters.Length != 1)
+            {
+                return false;
+            }
+
+            if (parameters[0].RefKind == RefKind.Ref
+                && IsNamedType(parameters[0].Type, MetadataNames.MessageBufferReader))
+            {
+                return true;
+            }
+
+            // byte[] is compared structurally: an array of anything else (byte[][], byte?[]) occupies the same
+            // parameter position with a different signature and is a legal overload.
+            return parameters[0].RefKind == RefKind.None
+                && parameters[0].Type is IArrayTypeSymbol arrayType
+                && arrayType.Rank == 1
+                && arrayType.ElementType.SpecialType == SpecialType.System_Byte;
+        }
+
+        /// <summary>Compares by fully qualified display name — a mismatch simply means "not a collision" (conservative).</summary>
+        static bool IsNamedType(ITypeSymbol typeSymbol, string metadataName)
+        {
+            return typeSymbol is INamedTypeSymbol namedType
+                && !namedType.IsGenericType
+                && namedType.ToDisplayString() == metadataName;
+        }
+    }
+}

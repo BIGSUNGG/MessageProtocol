@@ -44,11 +44,42 @@ namespace MessageProtocol.CodeGenerator.Metadata
         };
 
         /// <summary>
-        /// Whether auto-registration ([ModuleInitializer]) is possible. Impossible inside generic types or
-        /// generic containing types.
+        /// Whether the declaration sits in a generic type or a generic containing type. Automatic registration
+        /// ([ModuleInitializer]) is impossible there — a generic construction registers through its carrier (ADR-0003).
         /// </summary>
-        public bool CanUseModuleInitializer => !Symbol.IsGenericType
-            && ContainingTypes.All(static c => string.IsNullOrEmpty(c.TypeParameters));
+        public bool IsGenericInContainingChain => Symbol.IsGenericType
+            || ContainingTypes.Any(static containingType => containingType.HasTypeParameters);
+
+        /// <summary>
+        /// Whether the type itself and every containing type are accessible at the module level (internal or wider).
+        /// C# 9 requires a module initializer method to be accessible at the module level, so one private/protected
+        /// nesting link makes any [ModuleInitializer] emitted inside it a CS8814 compile error.
+        /// </summary>
+        public bool IsAccessibleAtModuleLevel => HasModuleLevelAccessibility(Symbol.DeclaredAccessibility)
+            && ContainingTypes.All(static containingType => containingType.IsAccessibleAtModuleLevel);
+
+        /// <summary>
+        /// Whether auto-registration ([ModuleInitializer]) is possible: the declaration is not generic and is
+        /// accessible at the module level.
+        /// </summary>
+        public bool CanUseModuleInitializer => !IsGenericInContainingChain && IsAccessibleAtModuleLevel;
+
+        /// <summary>
+        /// A non-generic declaration that cannot auto-register because a private/protected nesting link makes
+        /// [ModuleInitializer] illegal (CS8814). Rejected with MSGPROT019 instead of emitting uncompilable code.
+        /// Generic declarations keep the carrier registration path, so they are never reported.
+        /// </summary>
+        public bool IsModuleInitializerBlockedByAccessibility => !IsGenericInContainingChain && !IsAccessibleAtModuleLevel;
+
+        /// <summary>
+        /// Whether an accessibility is reachable from anywhere in the module. <c>protected internal</c> is an
+        /// **union** (protected or internal), so its internal side is module wide; <c>private protected</c> is an
+        /// **intersection** (protected and internal) and therefore not module level.
+        /// </summary>
+        internal static bool HasModuleLevelAccessibility(Accessibility accessibility) => accessibility
+            is Accessibility.Public
+            or Accessibility.Internal
+            or Accessibility.ProtectedOrInternal;
 
         /// <summary>Header's lower nibble (0–15). Zero when the attribute constructor omits the category.</summary>
         public byte Category { get; }

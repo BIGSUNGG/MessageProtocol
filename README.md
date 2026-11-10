@@ -156,7 +156,7 @@ public partial class PlayerLeft : AutoEvent { public string? Reason { get; set; 
 - **Collisions are compile errors, not re-hashes**: two hash-ID types whose full names hash to the same 24-bit value fail with `MSGPROT016` (rename one, or assign an explicit id: `[Message(id: …)]`). A child message whose hash resolves to `0` fails with `MSGPROT017`. IDs never silently change after you ship.
 - **Cross-assembly derivation works**: in another project you can derive from a message base compiled elsewhere (e.g. a shared protocol DLL) — just apply `[Message]` to the derived type and the generator follows the referenced base chain, registering the new element.
 - **Generic declarations**: `[Message]` on an open generic declaration replaces the declaration's MessageId with its hash; closed constructions still use the manual `[GenericMessage(typeof(...), ClassId = n)]` declarations shown above.
-- **Non-public types are supported**: generated partials follow the declared accessibility (`internal` works).
+- **Non-public types are supported down to `internal`**: generated partials follow the declared accessibility. `private`/`protected` nested messages are rejected with MSGPROT019 — C# 9 requires a module-initializer method to be module-level accessible, so auto-registration could not compile for them; register those manually.
 - `MessageIdHash.FromFullName(name)` (runtime helper, same single source as the generator) computes the ID for a given full name — handy for diagnostics and tooling.
 
 ### Supported member types

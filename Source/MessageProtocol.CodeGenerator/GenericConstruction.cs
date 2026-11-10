@@ -21,8 +21,9 @@ namespace MessageProtocol.CodeGenerator
         /// The generic wire MessageId that construction registration will **actually assemble** at module load.
         /// Returns false for declarations that will not be registered: non-generic, not a [Message] declaration,
         /// or already rejected as non-partial / nested in a non-partial containing type / not constructible
-        /// (MSGPROT001, MSGPROT002, MSGPROT010) or by ID/category range or argument-kind mismatch
-        /// (MSGPROT005, MSGPROT013, MSGPROT018). Such declarations are never generated or registered, so they are
+        /// (MSGPROT001, MSGPROT002, MSGPROT010), by ID/category range or argument-kind mismatch
+        /// (MSGPROT005, MSGPROT013, MSGPROT018), or by a member name that collides with a generated member (MSGPROT020).
+        /// Such declarations are never generated or registered, so they are
         /// excluded from conflict detection — same anti-cascading-false-positive contract as
         /// <see cref="TryGetRegisteredWireMessageId"/> (KI-31, KI-43). Construction-carrier emission gates on
         /// this one judgment as well (KI-43).
@@ -65,6 +66,14 @@ namespace MessageProtocol.CodeGenerator
             return false;
         }
 
+        // A declaration rejected by MSGPROT020 (a user member occupies the name of a member the generator emits) has no
+        // generated partial, so its construction must not be registered either — the carrier would reference
+        // IHasIdMessageSerializable<T> on a type that never implements it (CS0311, same class as KI-43).
+        if (GeneratedMemberNameCollisions.TryFindCollision(declaration, typeMeta.CanUseModuleInitializer, out _, out _))
+        {
+            return false;
+        }
+
         messageId = typeMeta.GetMessageId();
         return true;
     }
@@ -74,10 +83,12 @@ namespace MessageProtocol.CodeGenerator
     /// at module load. Returns false for shapes that will not be registered: NonId (no embedded ID), generic
     /// declarations (their runtime key is (MessageId, ClassId), so construction-conflict checking owns them),
     /// non-partial / nested in a non-partial containing type / not constructible / abstract group root
-    /// (MSGPROT001, MSGPROT002, MSGPROT010 — inheritance-only, so generation is skipped), and violations of
+    /// (MSGPROT001, MSGPROT002, MSGPROT010 — inheritance-only, so generation is skipped), violations of
     /// ID/category range, argument kind, hierarchy, or hash-zero Child (MSGPROT005, MSGPROT013, MSGPROT018,
-    /// MSGPROT003/004, MSGPROT017). Only types passing this gate are counted for conflict detection — counting
-    /// types that would not be generated anyway produces false positives (KI-31, KI-43).
+    /// MSGPROT003/004, MSGPROT017), and the shapes rejected later in Generate — private/protected nesting
+    /// (MSGPROT019) and a member name that collides with a generated member (MSGPROT020). Only types passing this
+    /// gate are counted for conflict detection — counting types that would not be generated anyway produces false
+    /// positives (KI-31, KI-43).
     /// </summary>
     static bool TryGetRegisteredWireMessageId(
         INamedTypeSymbol typeSymbol,
@@ -118,6 +129,15 @@ namespace MessageProtocol.CodeGenerator
 
         var typeMeta = new TypeMetadata(typeSymbol, attributeReferences);
         if (typeMeta.IsNonIdMessage || (!typeMeta.IsStandaloneMessage && !typeMeta.IsGroupMessage))
+        {
+            return false;
+        }
+
+        // Types rejected by MSGPROT019 (private/protected nesting — no module-level [ModuleInitializer]) or MSGPROT020
+        // (a user member occupies a generated member's name) are never generated, hence never registered — same
+        // anti-cascade contract as the other exclusions above (KI-43).
+        if (typeMeta.IsModuleInitializerBlockedByAccessibility
+            || GeneratedMemberNameCollisions.TryFindCollision(typeSymbol, typeMeta.CanUseModuleInitializer, out _, out _))
         {
             return false;
         }
@@ -352,7 +372,7 @@ namespace MessageProtocol.CodeGenerator
             bool declarationIsExternal = declaration.DeclaringSyntaxReferences.Length == 0;
             if (!declarationIsExternal && !TryGetRegisteredGenericWireMessageId(declaration, attributeReferences, out genericWireId))
             {
-                ReportInvalidConstruction(context, location, host, $"'{construction.ToDisplayString()}' targets a [Message] declaration that will not be generated (MSGPROT001/002/005/010/013/018 on the declaration)");
+                ReportInvalidConstruction(context, location, host, $"'{construction.ToDisplayString()}' targets a [Message] declaration that will not be generated (MSGPROT001/002/005/010/013/018/020 on the declaration)");
                 return false;
             }
 

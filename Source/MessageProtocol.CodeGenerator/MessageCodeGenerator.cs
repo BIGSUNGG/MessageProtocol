@@ -169,10 +169,40 @@ namespace MessageProtocol.CodeGenerator
                 return;
             }
 
-            // Message types must be instantiable via a parameterless constructor (rejects abstract classes and positional records).
+            // C# 9 requires a module initializer method to be accessible at the module level. A message declared with
+            // private/protected accessibility, or nested in such a type, makes the generated [ModuleInitializer] a
+            // CS8814 error inside code the user cannot edit — reject with MSGPROT019 instead. Generic declarations keep
+            // the carrier registration path (ADR-0003), so only non-generic declarations are affected.
+            if (typeMeta.IsModuleInitializerBlockedByAccessibility)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(
+                    DiagnosticDescriptors.MessageTypeNotAccessibleAtModuleLevel,
+                    location,
+                    typeSymbol.Name));
+                return;
+            }
+
+            // Message types must be instantiable via a parameterless constructor (rejects abstract classes, positional records and ref structs).
             if (!IsConstructibleMessageType(typeSymbol))
             {
                 context.ReportDiagnostic(Diagnostic.Create(DiagnosticDescriptors.UnconstructibleMessageType, location, typeSymbol.Name));
+                return;
+            }
+
+            // A user member whose name the generator also declares on the same partial is CS0102/CS0111 in generated
+            // code — reject with MSGPROT020 rather than emitting a partial that cannot compile.
+            if (GeneratedMemberNameCollisions.TryFindCollision(
+                    typeSymbol,
+                    typeMeta.CanUseModuleInitializer,
+                    out ISymbol collidingMember,
+                    out string generatedMemberName))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(
+                    DiagnosticDescriptors.MemberNameCollidesWithGeneratedMember,
+                    collidingMember.Locations.FirstOrDefault() ?? location,
+                    typeSymbol.Name,
+                    collidingMember.Name,
+                    generatedMemberName));
                 return;
             }
 
@@ -333,7 +363,10 @@ namespace MessageProtocol.CodeGenerator
             }
         }
 
-        /// <summary>Checks the type is a concrete type constructible via a parameterless constructor. Generated partials may call private constructors within the type.</summary>
+        /// <summary>
+        /// Checks the type is a concrete, non-ref type constructible via a parameterless constructor. Generated partials
+        /// may call private constructors within the type.
+        /// </summary>
         internal static bool IsConstructibleMessageType(INamedTypeSymbol typeSymbol)
         {
             if (typeSymbol.IsAbstract)
@@ -343,7 +376,9 @@ namespace MessageProtocol.CodeGenerator
 
             if (typeSymbol.TypeKind == TypeKind.Struct)
             {
-                return true;
+                // A ref struct cannot implement the generated serialization interfaces or be used as a generic type
+                // argument, so the generated partial cannot compile — reject with MSGPROT010.
+                return !typeSymbol.IsRefLikeType;
             }
 
             return typeSymbol.InstanceConstructors.Any(constructor => constructor.Parameters.Length == 0);

@@ -5,3 +5,5 @@
 
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
+MSGPROT019 | MessageProtocol | Error | Message type must be accessible at the module level
+MSGPROT020 | MessageProtocol | Error | Message member name collides with a generated member

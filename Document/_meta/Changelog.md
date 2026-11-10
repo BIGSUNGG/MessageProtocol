@@ -2,6 +2,12 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-10 (5) (상용 서버 하드닝 — KI-51·52: 진단 신설 MSGPROT019·020)
+
+- **KI-51 해결** — `private`/`protected` 중첩 메시지의 생성 `[ModuleInitializer]` 가 CS8814 로 컴파일 실패하던 형태를 새 진단 **MSGPROT019**(Error)로 거부. `CanUseModuleInitializer` 가 모듈 수준 접근성(internal 이상)을 확인하며, 제네릭 체인은 ADR-0003 대로 캐리어 경로 유지. 캐리어 게이트도 함께 갱신해 거부 선언이 CS0311 을 방출하지 않게 했다.
+- **KI-52 해결** — ① 사용자 멤버 이름이 생성 멤버(`MessageId`·`Initialize`·`Serialize`·`Deserialize`·`__*`)와 충돌 → 새 진단 **MSGPROT020**(Error, 메서드는 시그니처 일치 시에만). ② `ref struct` 메시지 → 기존 `MSGPROT010` 사유 추가. ③ 키워드 멤버명(`@event`) → verbatim `@` 로 방출.
+- `AnalyzerReleases.Unshipped.md` 에 MSGPROT019·020 등록. README·SKILL·Public-API 동기화(Skills-Sync 규칙 — 진단은 공개 표면). 회귀 테스트 9개. 테스트 352→361.
+
 ## 2026-11-10 (4) (상용 서버 하드닝 — KI-49·50: 진단 없는 컴파일 실패 2건)
 
 - **KI-49 해결** — 재그 배열(`int[][]`·`string[][]`·`Payload[][]`) 멤버의 **판독** 생성 코드가 `new int[__len][]` 대신 `new int[][__len]` 을 방출해 CS1586+CS0178 컴파일 실패(진단 없음). `GetArrayCreation` 헬퍼로 "가장 안쪽 요소 + 첫 rank 길이 + 빈 `[]`" 형태 방출. 1차원 텍스트·와이어 불변.

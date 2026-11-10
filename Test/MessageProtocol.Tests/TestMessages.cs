@@ -599,3 +599,15 @@ public class ManualRollbackMessage : MessageProtocol.Serialize.IHasIdMessageSeri
     public static ManualRollbackMessage Deserialize(ref MessageProtocol.Serialize.MessageBufferReader reader) => new();
     public static ManualRollbackMessage Deserialize(byte[] data) => new();
 }
+
+// ---------- Keyword identifiers as member names (verbatim `@` names) ----------
+
+// `@event`/`@class` are named "event"/"class" on the symbol, so the generated member access used to be
+// `message.event` — a syntax error inside generated code, with no MSGPROT diagnostic. The generator must restore the
+// verbatim prefix on both the write path (`message.@event`) and the read path (`result.@class = …`).
+[Message(MessageKind.Standalone, 155)]
+public partial class KeywordMemberMessage
+{
+    public int @event;
+    public string? @class { get; set; }
+}
