@@ -17,6 +17,15 @@ namespace MessageProtocol.CodeGenerator.Graph
         public bool IsReferenceType => Metadata.Symbol.IsReferenceType;
         public string TypeName => Metadata.Symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
+        /// <summary>
+        /// Whether this value-type payload can reach itself through its own serializable members (directly or via a collection
+        /// of the same struct). Only these need the nesting-depth guard: a struct cannot contain itself directly, but it can
+        /// contain an array/List of itself, which lets an untrusted frame recurse without bound (Known-Issues KI-14).
+        /// Computed once by <see cref="SerializationGraph.Create"/>; always false for reference types, which carry their own
+        /// Enter/Leave pair on the member-write path.
+        /// </summary>
+        public bool RequiresNestingDepthGuard { get; internal set; }
+
         /// <summary>Helper that writes the member bodies.</summary>
         public string WritePayloadMethodName => $"__WritePayload_{HelperSuffix}";
         /// <summary>Helper that populates members into an existing instance.</summary>

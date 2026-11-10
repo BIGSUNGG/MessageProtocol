@@ -56,7 +56,9 @@ namespace MessageProtocol.CodeGenerator.Graph
             var sorted = lookup.Values
                 .OrderBy(static model => model.TypeName, StringComparer.Ordinal)
                 .ToArray();
-            return new SerializationGraph(rootModel, references, lookup, usedHelperSuffixes, sorted);
+            var graph = new SerializationGraph(rootModel, references, lookup, usedHelperSuffixes, sorted);
+            graph.MarkNestingDepthGuards();
+            return graph;
         }
 
         public bool IsMessageType(ITypeSymbol typeSymbol)
@@ -104,6 +106,111 @@ namespace MessageProtocol.CodeGenerator.Graph
             {
                 Collect(member.Type);
             }
+        }
+
+        /// <summary>
+        /// Marks the value-type models that need the nesting-depth guard (Known-Issues KI-14).
+        /// <para>
+        /// A struct cannot contain itself directly, so the original analysis concluded a value-type payload can never recurse.
+        /// It can, through a collection: <c>struct TreeNode { public TreeNode[] Children; }</c> makes every element read
+        /// re-enter <c>__ReadPayload_TreeNode</c>, so an untrusted frame a few hundred KB long recursed without bound and killed
+        /// the process with a stack overflow (uncatchable) instead of raising <c>InvalidDataException</c>. Only structs that can
+        /// reach themselves need the guard, so a flat payload keeps its single helper call (no extra depth cost).
+        /// </para>
+        /// <para>
+        /// Edges are value-type → value-type only. A cycle that passes through a class already crosses that class's Enter/Leave
+        /// pair on the member-write path, so counting it here would only add guards (and depth) to flat payloads.
+        /// </para>
+        /// </summary>
+        void MarkNestingDepthGuards()
+        {
+            var valueTypeModels = new List<SerializableTypeModel>();
+            foreach (var model in _reachableTypes)
+            {
+                if (!model.IsReferenceType)
+                {
+                    valueTypeModels.Add(model);
+                }
+            }
+
+            if (valueTypeModels.Count == 0)
+            {
+                return;
+            }
+
+            // _reachableTypes is already sorted by type name, so both the adjacency lists and the traversal below are deterministic.
+            var adjacency = new Dictionary<SerializableTypeModel, List<SerializableTypeModel>>();
+            foreach (var model in valueTypeModels)
+            {
+                var targets = new List<SerializableTypeModel>();
+                foreach (var member in TypeMetadata.GetWireMembers(model.Metadata))
+                {
+                    if (TryResolveValueTypeTarget(member.Type, out var target) && !targets.Contains(target))
+                    {
+                        targets.Add(target);
+                    }
+                }
+
+                adjacency[model] = targets;
+            }
+
+            foreach (var model in valueTypeModels)
+            {
+                model.RequiresNestingDepthGuard = CanReachItself(model, adjacency);
+            }
+        }
+
+        /// <summary>
+        /// Resolves a member type to the value-type model its payload recurses into, unwrapping nested collections
+        /// (<c>List&lt;T[]&gt;</c> re-enters <c>T</c> exactly like <c>T[]</c> does). Reference-type targets report false — they are
+        /// already guarded by the emitter, so they are not edges.
+        /// </summary>
+        bool TryResolveValueTypeTarget(ITypeSymbol typeSymbol, out SerializableTypeModel target)
+        {
+            while (TryGetCollectionElementType(typeSymbol, out var elementType))
+            {
+                typeSymbol = elementType;
+            }
+
+            if (_lookup.TryGetValue(typeSymbol, out var model) && !model.IsReferenceType)
+            {
+                target = model;
+                return true;
+            }
+
+            target = null!;
+            return false;
+        }
+
+        /// <summary>Reachability check from a single origin — iterative, so a few dozen nodes per message cost no stack of their own.</summary>
+        static bool CanReachItself(SerializableTypeModel origin, Dictionary<SerializableTypeModel, List<SerializableTypeModel>> adjacency)
+        {
+            var visited = new HashSet<SerializableTypeModel>();
+            var pending = new Stack<SerializableTypeModel>();
+            pending.Push(origin);
+
+            while (pending.Count > 0)
+            {
+                if (!adjacency.TryGetValue(pending.Pop(), out var targets))
+                {
+                    continue;
+                }
+
+                foreach (var target in targets)
+                {
+                    if (ReferenceEquals(target, origin))
+                    {
+                        return true;
+                    }
+
+                    if (visited.Add(target))
+                    {
+                        pending.Push(target);
+                    }
+                }
+            }
+
+            return false;
         }
 
         void Collect(ITypeSymbol typeSymbol)

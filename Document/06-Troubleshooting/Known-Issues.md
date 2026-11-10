@@ -170,7 +170,7 @@ null 규약은 길이 접두 `-1` 인데 판독 코드가 `length < 0` 전체를
 
 자기참조 메시지 멤버는 재귀로 판독되는데 깊이를 세는 곳이 없어, 깊이가 오직 프레임 크기 ÷ 최소 페이로드(자기참조 멤버 1개 기준 수준당 1바이트)로만 제한됐다. 저장소 밖 소비자 프로젝트로 재현한 결과 **5,005바이트 프레임(깊이 5,000)은 생존, 20,005바이트(깊이 20,000)는 `Stack overflow.` 로 프로세스 즉시 종료**(exit 127, try/catch 불가, 100,005바이트도 동일). 수준당 스택은 약 50~200바이트라 사망 임계는 런타임·스레드 스택 크기·빌드 구성에 따라 **내려간다**(스택이 작은 워커 스레드·Unity 는 더 얕은 프레임에서도 사망) — 20KB 안팎 프레임은 어떤 실전 프레임 상한으로도 걸러지지 않는다. 수정 후 같은 20,005·100,005바이트 프레임이 모두 `InvalidDataException` 으로 catch 되고 프로세스는 생존한다(동일 재현 프로그램, exit 0).
 
-조치 방향: reader 단위 깊이 카운터 + 생성 코드·런타임 경유 지점 계상 → 완료. 생성 코드 쪽은 hot path 비용을 아끼려고 `try/finally` 를 쓰지 않는다 — 판독 중 예외로 `Leave` 가 생략되면 깊이는 **부풀기만** 하므로(0 아래 클램프) 가드는 실패 방향으로 안전하고, 예외가 난 reader 는 위치가 객체 중간이라 재사용 대상이 아니다(재사용하는 공개 경유 지점 `DeserializeFromReader` 만 `finally` 로 짝을 맞춘다). 값 타입(구조체) 중첩은 자기 포함이 컴파일러에 의해 불가능해 깊이가 정적 그래프로 제한되므로 계상하지 않는다.
+조치 방향: reader 단위 깊이 카운터 + 생성 코드·런타임 경유 지점 계상 → 완료. 생성 코드 쪽은 hot path 비용을 아끼려고 `try/finally` 를 쓰지 않는다 — 판독 중 예외로 `Leave` 가 생략되면 깊이는 **부풀기만** 하므로(0 아래 클램프) 가드는 실패 방향으로 안전하고, 예외가 난 reader 는 위치가 객체 중간이라 재사용 대상이 아니다(재사용하는 공개 경유 지점 `DeserializeFromReader` 만 `finally` 로 짝을 맞춘다). 값 타입(구조체) 중첩은 **직접** 자기 포함이 컴파일러에 의해 불가능하므로 계상하지 않는다 — 단 컬렉션을 거치는 구조체 재귀는 합법이라 계상 대상이다(KI-47 에서 교정).
 
 ### KI-24. 추상 메시지 타입 멤버 → 무진단 CS0117 생성 코드 (해결)
 
@@ -414,6 +414,10 @@ KI-8(카테고리 마스킹) 실험이 드러낸 더 넓은 사각지대다. `[S
 ### KI-46. `ReadBoolean` 이 0 이 아닌 모든 바이트를 true 로 판독 (해결)
 
 **상태: 해결 (2026-11-10, 상용화 하드닝 재검토).** `MessageBufferReader.ReadBoolean` 은 `ReadByte() != 0` 이라 2–255 를 전부 true 로 받아들였다(Improvement-Review RG-07 잔존). writer 는 0/1 만 쓰므로 정상 프레임에는 영향이 없지만, 손상·변조 프레임의 bool 슬롯이 조용히 true 로 승격되고 그 뒤 바이트가 밀려 프레임이 역동기화된다. 수정: 0·1 만 허용하고 그 밖은 바이트 값을 담은 `InvalidDataException`(0xNN, "expected 0 or 1")으로 거부 — 핫 경로 비용은 비교 1회이고 예외 경로는 `NoInlining` 헬퍼. 회귀 테스트 3개: `BooleanStrictnessTests.reader_rejects_boolean_bytes_other_than_zero_and_one`(2·0xFF), `BooleanStrictnessTests.reader_accepts_zero_and_one`(역방향 가드), `BooleanStrictnessTests.boolean_field_bytes_other_than_zero_and_one_are_rejected`(`AllTypesMessage.Bool` 프레임 패치 + 헤더 오프셋 레이아웃 핀 + 정상 0/1 왕복). 이빨 확인: `ReadBoolean` 을 옛 한 줄로 되돌리면 5개 중 3개 실패.
+
+### KI-47. 컬렉션을 거치는 구조체 재귀가 깊이 가드를 우회 → 원격 스택 오버플로 (해결)
+
+**상태: 해결 (2026-11-10, 상용화 하드닝 재검토).** KI-14 는 reader·writer 깊이 카운터를 도입하고 "값 타입(구조체)은 자기 포함이 컴파일러에 의해 불가능하므로 계상하지 않는다"로 근거를 남겼다. 그 근거는 **직접** 포함에만 참이다 — 컬렉션/배열을 거치면 합법적으로 자기 자신에 재귀할 수 있다. 예: `public struct TreeNode { public int Id; public TreeNode[] Children; }`. 생성기 `EmitInGraphMessageWrite`/`EmitInGraphMessageRead` 는 참조형 페이로드만 `EnterNestedObject`/`LeaveNestedObject` 로 감싸고 값 타입은 그대로 호출했으므로, 위 선언의 프레임은 수준당 8바이트(길이 접두 4 + id 4)로 깊이 상한 64를 우회해 수만 단계 재귀에 도달한다 → `InvalidDataException` 이 아니라 **`Stack overflow.` — catch 불가, 프로세스 즉사**(불신 피어가 수백 KB 프레임 하나로 서버를 죽일 수 있는 원격 DoS 경로). 송신 측도 같은 형태로 무한 재귀가 가능하다(배열은 참조 추적 대상이 아니므로 순환 검출이 없다). 수정: 그래프 수집 후 **값 타입 → 값 타입** 엣지(멤버 타입 또는 중첩 컬렉션의 최종 원소 타입)만으로 자기 도달성을 계산해 `SerializableTypeModel.RequiresNestingDepthGuard` 를 표시하고, 그 구조체에만 Enter/Leave 를 방출한다. 참조형을 거치는 순환(`struct → class → struct`)은 class 쪽 NewObject 분기가 이미 계상하므로 엣지로 세지 않는다 — **비재귀 구조체의 방출 코드·비용은 그대로 0**이고, Enter/Leave 는 와이어 바이트를 쓰지 않으므로 정상 프레임 바이트도 불변이다. 회귀 테스트 4개: `NestingDepthTests.recursive_struct_read_beyond_the_default_limit_is_rejected_with_invaliddataexception`(깊이 200 체인 → 기본 상한 64 에서 거부), `NestingDepthTests.recursive_struct_read_at_a_raised_limit_succeeds`(상향 reader 1024 에서 성공 + Id 체인 보존 — 과잉 차단 방지 역방향 가드), `NestingDepthTests.recursive_struct_write_beyond_the_write_limit_is_rejected_with_invalidoperationexception`(KI-25 쓰기 정책과 동일), `NestingDepthTests.non_recursive_struct_payload_does_not_emit_depth_guards`(생성 텍스트 — 평면 구조체 헬퍼에는 Enter 없음, `RecursiveNode` 헬퍼에는 있음). 이빨 확인: `MarkNestingDepthGuards()` 호출을 끄면 4개 중 3개 실패. 테스트 341→345.
 
 ## 관련
 

@@ -262,7 +262,19 @@ namespace MessageProtocol.CodeGenerator.Generate
             {
                 if (!model.IsReferenceType)
                 {
-                    return $"{indent}{model.WritePayloadMethodName}(ref writer, {valueExpression}, ref context);\n";
+                    if (!model.RequiresNestingDepthGuard)
+                    {
+                        return $"{indent}{model.WritePayloadMethodName}(ref writer, {valueExpression}, ref context);\n";
+                    }
+
+                    // A struct cannot contain itself directly, but it can contain a collection of itself, so every element write
+                    // re-enters this payload helper. The class path below is guarded by the NewObject branch; the value-type path
+                    // needs its own pair on exactly those recursive structs (Known-Issues KI-14). Enter/Leave writes no bytes, so
+                    // legal frames are unchanged, and a struct that cannot reach itself keeps the single call (no depth cost).
+                    return $@"{indent}writer.EnterNestedObject();
+{indent}{model.WritePayloadMethodName}(ref writer, {valueExpression}, ref context);
+{indent}writer.LeaveNestedObject();
+";
                 }
 
                 int uid = state.NextUniqueId();
@@ -279,7 +291,19 @@ namespace MessageProtocol.CodeGenerator.Generate
             {
                 if (!model.IsReferenceType)
                 {
-                    return $"{indent}{targetExpression} = {model.ReadPayloadMethodName}(ref reader, ref context);\n";
+                    if (!model.RequiresNestingDepthGuard)
+                    {
+                        return $"{indent}{targetExpression} = {model.ReadPayloadMethodName}(ref reader, ref context);\n";
+                    }
+
+                    // Symmetric with the write side: without the pair, a hostile frame that nests a self-containing struct through
+                    // its collection recurses until the stack overflows (uncatchable) instead of failing with InvalidDataException.
+                    // As on the class path, the Leave is not wrapped in try/finally — an exception leaves the depth inflated, which
+                    // fails in the safe direction (Known-Issues KI-14).
+                    return $@"{indent}reader.EnterNestedObject();
+{indent}{targetExpression} = {model.ReadPayloadMethodName}(ref reader, ref context);
+{indent}reader.LeaveNestedObject();
+";
                 }
 
                 int uid = state.NextUniqueId();

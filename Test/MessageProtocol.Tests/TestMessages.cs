@@ -226,6 +226,34 @@ public partial class WideChainMessage
     public List<ChainMessage>? Items { get; set; }
 }
 
+// Value-type recursion (KI-14): a struct cannot contain itself directly, but it *can* contain a collection of itself, so every
+// element read re-enters __ReadPayload_RecursiveNode. Before RequiresNestingDepthGuard this recursion bypassed the depth limit
+// entirely — a few hundred KB of untrusted frame killed the process with a stack overflow instead of throwing InvalidDataException.
+public struct RecursiveNode
+{
+    public int Id;
+    public RecursiveNode[]? Children;
+}
+
+[Message(MessageKind.Standalone, 137)]
+public partial class RecursiveTreeMessage
+{
+    public RecursiveNode Root;
+}
+
+// Reverse guard: a flat struct payload has no self-path, so it must keep the plain one-line payload call (no nesting cost).
+public struct FlatPoint
+{
+    public int X;
+    public int Y;
+}
+
+[Message(MessageKind.Standalone, 138)]
+public partial class FlatPointMessage
+{
+    public FlatPoint P;
+}
+
 // ---------- Abstract group root polymorphic member (KI-24) ----------
 
 // abstract [Message(MessageKind.Parent)] is the natural declaration for a polymorphic group, but the generator cannot instantiate it

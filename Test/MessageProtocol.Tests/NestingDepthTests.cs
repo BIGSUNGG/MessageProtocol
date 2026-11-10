@@ -1,5 +1,9 @@
+extern alias generator;
+
 using MessageProtocol.Serialize;
 using MessageProtocol.Tests.Fixtures;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
 
 namespace MessageProtocol.Tests;
@@ -265,6 +269,170 @@ public class NestingDepthTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(
             () => MessageBufferWriter.Create(16, maxNestingDepth));
+    }
+
+    // ---------- Value-type recursion (KI-14) ----------
+    //
+    // The original KI-14 analysis concluded a struct can never recurse because "a struct cannot contain itself". It can — through
+    // a collection: RecursiveNode[] re-enters __ReadPayload_RecursiveNode once per element, so the depth counter never saw those
+    // frames. A few hundred KB of untrusted frame therefore recursed to tens of thousands of levels and killed the process with an
+    // uncatchable stack overflow instead of raising InvalidDataException. The generator now wraps only self-reaching structs.
+
+    [Fact]
+    public void recursive_struct_read_beyond_the_default_limit_is_rejected_with_invaliddataexception()
+    {
+        // Written by a trusted writer with raised limits, so the frame is legal bytes; only the default reader limit rejects it.
+        byte[] frame = SerializeNodeChain(200);
+
+        var exception = Assert.Throws<InvalidDataException>(
+            () => MessageSerializer.Deserialize<RecursiveTreeMessage>(frame));
+
+        Assert.Contains(MessageBufferReader.DefaultMaxNestingDepth.ToString(), exception.Message);
+    }
+
+    [Fact]
+    public void recursive_struct_read_at_a_raised_limit_succeeds()
+    {
+        // Reverse guard: the new guard must not reject legitimate deep value-type graphs.
+        int links = 200;
+        byte[] frame = SerializeNodeChain(links);
+        var reader = new MessageBufferReader(frame, 1024);
+
+        var roundTrip = MessageSerializer.Deserialize<RecursiveTreeMessage>(ref reader);
+
+        var node = roundTrip.Root;
+        var children = node.Children;
+        int decodedLinks = 0;
+        while (children is { Length: > 0 })
+        {
+            Assert.Equal(decodedLinks, node.Id);   // the id chain survives in order
+            node = Assert.Single(children);
+            decodedLinks++;
+            children = node.Children;
+        }
+
+        Assert.Equal(links, decodedLinks);
+        Assert.Equal(links, node.Id);
+        Assert.Equal(0, reader.NestingDepth);      // Enter/Leave stayed paired while unwinding
+    }
+
+    [Fact]
+    public void recursive_struct_write_beyond_the_write_limit_is_rejected_with_invalidoperationexception()
+    {
+        // Symmetric with KI-25 on the class path: the sender side must fail loudly rather than mirror an unbounded recursion.
+        var tree = new RecursiveTreeMessage
+        {
+            Root = BuildNodeChain(MessageBufferWriter.DefaultMaxNestingDepth + 1),
+        };
+
+        var exception = Assert.Throws<InvalidOperationException>(() => MessageSerializer.Serialize(tree));
+
+        Assert.Contains(MessageBufferWriter.DefaultMaxNestingDepth.ToString(), exception.Message);
+    }
+
+    [Fact]
+    public void non_recursive_struct_payload_does_not_emit_depth_guards()
+    {
+        // Each generated text holds exactly one host message plus one struct payload, so any Enter/Leave pair in it can only come
+        // from that payload's helper. Guarding a flat payload would burn depth (and hit limits) for nothing, so the discrimination
+        // has to be exact in both directions.
+        string flat = GenerateSource("""
+            [Message(MessageKind.Standalone, 1)]
+            public partial class FlatHostMessage { public FlatPoint P; }
+
+            public struct FlatPoint { public int X; public int Y; }
+            """);
+
+        string recursive = GenerateSource("""
+            [Message(MessageKind.Standalone, 1)]
+            public partial class TreeHostMessage { public RecursiveNode Root; }
+
+            public struct RecursiveNode { public int Id; public RecursiveNode[] Children; }
+            """);
+
+        Assert.DoesNotContain("EnterNestedObject", flat);
+        Assert.DoesNotContain("LeaveNestedObject", flat);
+        Assert.Contains("__WritePayload_", flat);   // the payload helper itself is still emitted (flat, just unguarded)
+
+        // Two guard pairs per direction: the host member re-entry and the self re-entry inside the struct's own helper.
+        Assert.Equal(2, CountOccurrences(recursive, "writer.EnterNestedObject();"));
+        Assert.Equal(2, CountOccurrences(recursive, "writer.LeaveNestedObject();"));
+        Assert.Equal(2, CountOccurrences(recursive, "reader.EnterNestedObject();"));
+        Assert.Equal(2, CountOccurrences(recursive, "reader.LeaveNestedObject();"));
+
+        // Executed end to end in this very assembly: the flat struct payload (the same shape the test above saw unguarded) round-trips.
+        var flatRoundTrip = MessageSerializer.Deserialize<FlatPointMessage>(
+            MessageSerializer.Serialize(new FlatPointMessage { P = new FlatPoint { X = 3, Y = 4 } }));
+        Assert.Equal(3, flatRoundTrip.P.X);
+        Assert.Equal(4, flatRoundTrip.P.Y);
+    }
+
+    /// <summary>Builds a single-child chain of value-type nodes links long (node count is links + 1), assembled iteratively.</summary>
+    static RecursiveNode BuildNodeChain(int links)
+    {
+        var node = new RecursiveNode { Id = links };
+        for (int i = links - 1; i >= 0; i--)
+        {
+            node = new RecursiveNode { Id = i, Children = new[] { node } };
+        }
+
+        return node;
+    }
+
+    /// <summary>Serializes a links-long node chain with raised write limits, so a rejected frame can only be the reader's doing.</summary>
+    static byte[] SerializeNodeChain(int links)
+    {
+        var tree = new RecursiveTreeMessage { Root = BuildNodeChain(links) };
+        var writer = MessageBufferWriter.Create(256, 1024);
+        try
+        {
+            MessageSerializer.Serialize(tree, ref writer);
+            return writer.ToArray();
+        }
+        finally
+        {
+            writer.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Minimal generator harness following the GeneratorDiagnosticTests pattern (that file's helpers are private to it): parse the
+    /// source, run the source generator, and concatenate every generated file into one string.
+    /// </summary>
+    static string GenerateSource(string body)
+    {
+        string source = "using MessageProtocol;\nnamespace DepthGuardNs\n{\n" + body + "\n}\n";
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(System.IO.Path.PathSeparator)
+            .Select(static path => (MetadataReference)MetadataReference.CreateFromFile(path))
+            .Append(MetadataReference.CreateFromFile(typeof(MessageSerializer).Assembly.Location));
+
+        var compilation = CSharpCompilation.Create(
+            "NestingDepthGeneratorTest",
+            new[] { CSharpSyntaxTree.ParseText(source) },
+            references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        // Fully qualified through the `generator` alias, so importing the generator namespace cannot introduce extension
+        // methods or type names that clash with this assembly's contracts.
+        var driver = CSharpGeneratorDriver.Create(
+            new generator::MessageProtocol.CodeGenerator.MessageCodeGenerator().AsSourceGenerator());
+        driver = (CSharpGeneratorDriver)driver.RunGeneratorsAndUpdateCompilation(compilation, out _, out _);
+        return string.Concat(
+            driver.GetRunResult().Results.SelectMany(static result => result.GeneratedSources).Select(static generated => generated.SourceText.ToString()));
+    }
+
+    static int CountOccurrences(string text, string value)
+    {
+        int count = 0;
+        for (int index = text.IndexOf(value, StringComparison.Ordinal);
+             index >= 0;
+             index = text.IndexOf(value, index + value.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+
+        return count;
     }
 
     /// <summary>Builds a chain of self-references links long (node count is links + 1). Assembled iteratively, without recursion.</summary>
