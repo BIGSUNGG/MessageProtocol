@@ -438,6 +438,9 @@ namespace MessageProtocol.CodeGenerator.Generate
 ";
             }
 
+            // Collection length prefixes follow the string policy (Known-Issues KI-6): only -1 means null. Any other
+            // negative value is a corrupt prefix and is rejected instead of decoding as null (Improvement-Review RG-02).
+            // The writer emits -1 or a non-negative count, so legal frames are unaffected.
             static string EmitArrayRead(
                 IArrayTypeSymbol arrayType,
                 string targetExpression,
@@ -456,12 +459,13 @@ namespace MessageProtocol.CodeGenerator.Generate
                     int size = GetBulkElementSize(elementType);
                     return $@"{indent}{{
 {indent}    int __len{uid} = reader.ReadInt32();
-{indent}    if (__len{uid} < 0)
+{indent}    if (__len{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
 {indent}    {{
 {indent}        {targetExpression} = null;
 {indent}    }}
 {indent}    else
 {indent}    {{
+{indent}        if (__len{uid} < 0) throw new System.IO.InvalidDataException(""Collection length prefix is negative but not -1. The payload is corrupt."");
 {indent}        if ((long)__len{uid} * {size} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
 {indent}        var __arr{uid} = new {elementTypeName}[__len{uid}];
 {indent}        if (__len{uid} > 0)
@@ -477,12 +481,13 @@ namespace MessageProtocol.CodeGenerator.Generate
                 var itemName = $"__item{uid}";
                 return $@"{indent}{{
 {indent}    int __len{uid} = reader.ReadInt32();
-{indent}    if (__len{uid} < 0)
+{indent}    if (__len{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
 {indent}    {{
 {indent}        {targetExpression} = null;
 {indent}    }}
 {indent}    else
 {indent}    {{
+{indent}        if (__len{uid} < 0) throw new System.IO.InvalidDataException(""Collection length prefix is negative but not -1. The payload is corrupt."");
 {indent}        if (__len{uid} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
 {indent}        var __arr{uid} = new {elementTypeName}[__len{uid}];
 {indent}        for (int __i{uid} = 0; __i{uid} < __len{uid}; __i{uid}++)
@@ -598,6 +603,8 @@ namespace MessageProtocol.CodeGenerator.Generate
 ";
             }
 
+            // Collection length prefixes follow the string policy (Known-Issues KI-6): only -1 means null, any other
+            // negative value is a corrupt prefix rejected with InvalidDataException (Improvement-Review RG-02).
             static string EmitListRead(
                 ITypeSymbol elementType,
                 string targetExpression,
@@ -617,12 +624,13 @@ namespace MessageProtocol.CodeGenerator.Generate
                     {
                         return $@"{indent}{{
 {indent}    int __c{uid} = reader.ReadInt32();
-{indent}    if (__c{uid} < 0)
+{indent}    if (__c{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
 {indent}    {{
 {indent}        {targetExpression} = null;
 {indent}    }}
 {indent}    else
 {indent}    {{
+{indent}        if (__c{uid} < 0) throw new System.IO.InvalidDataException(""Collection length prefix is negative but not -1. The payload is corrupt."");
 {indent}        if ((long)__c{uid} * {size} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
 {indent}        var __list{uid} = new System.Collections.Generic.List<{elementTypeName}>(__c{uid});
 {indent}        if (__c{uid} > 0)
@@ -639,12 +647,13 @@ namespace MessageProtocol.CodeGenerator.Generate
                     var bulkItemName = $"__item{uid}";
                     return $@"{indent}{{
 {indent}    int __c{uid} = reader.ReadInt32();
-{indent}    if (__c{uid} < 0)
+{indent}    if (__c{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
 {indent}    {{
 {indent}        {targetExpression} = null;
 {indent}    }}
 {indent}    else
 {indent}    {{
+{indent}        if (__c{uid} < 0) throw new System.IO.InvalidDataException(""Collection length prefix is negative but not -1. The payload is corrupt."");
 {indent}        if ((long)__c{uid} * {size} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
 {indent}        var __list{uid} = new System.Collections.Generic.List<{elementTypeName}>(__c{uid});
 {indent}        for (int __i{uid} = 0; __i{uid} < __c{uid}; __i{uid}++)
@@ -661,12 +670,13 @@ namespace MessageProtocol.CodeGenerator.Generate
                 var itemName = $"__item{uid}";
                 return $@"{indent}{{
 {indent}    int __c{uid} = reader.ReadInt32();
-{indent}    if (__c{uid} < 0)
+{indent}    if (__c{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
 {indent}    {{
 {indent}        {targetExpression} = null;
 {indent}    }}
 {indent}    else
 {indent}    {{
+{indent}        if (__c{uid} < 0) throw new System.IO.InvalidDataException(""Collection length prefix is negative but not -1. The payload is corrupt."");
 {indent}        if (__c{uid} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
 {indent}        var __list{uid} = new System.Collections.Generic.List<{elementTypeName}>(__c{uid});
 {indent}        for (int __i{uid} = 0; __i{uid} < __c{uid}; __i{uid}++)

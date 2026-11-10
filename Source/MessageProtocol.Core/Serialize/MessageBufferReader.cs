@@ -86,8 +86,18 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public sbyte ReadSByte() => (sbyte)ReadByte();
 
+        /// <summary>
+        /// Reads a boolean. Only 0 (false) and 1 (true) are legal wire values — every other byte is corrupt data and is
+        /// rejected with <see cref="InvalidDataException"/> (Improvement-Review RG-07). WriteBoolean emits 0/1 only, so
+        /// frames produced by a writer always read back.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool ReadBoolean() => ReadByte() != 0;
+        public bool ReadBoolean()
+        {
+            byte value = ReadByte();
+            if (value > 1) ThrowInvalidBoolean(value);
+            return value != 0;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public short ReadInt16()
@@ -254,6 +264,13 @@ namespace MessageProtocol.Serialize
         static void ThrowNegativeCount(int count)
         {
             throw new ArgumentOutOfRangeException(nameof(count), count, "Count must not be negative.");
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ThrowInvalidBoolean(byte value)
+        {
+            throw new InvalidDataException(
+                $"Boolean wire byte 0x{value:X2} ({value}) is not valid; expected 0 or 1. The payload is corrupt.");
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

@@ -161,6 +161,70 @@ public class NetStandardFallbackTests
         Assert.Equal(100, CountChain(MessageSerializer.Deserialize<FallbackNode>(ref reader)));
     }
 
+    [Fact]
+    public void negative_collection_length_prefix_is_rejected_on_fallback_path()
+    {
+        // RG-02 on the Unity (netstandard2.1) profile: the generated fallback readers (bulk indexer loop and the
+        // variable-size element loop) must reject -2 … int.MinValue as corrupt instead of decoding them as null. Only -1
+        // is the null contract — legal frames (writer emits -1 or a non-negative count) decode exactly as before.
+        foreach (var (name, frame, pattern, payloadLength, read) in FallbackCollectionShapes())
+        {
+            int offset = FindPattern(frame, pattern);
+
+            foreach (int hostile in new[] { -2, int.MinValue })
+            {
+                var patched = (byte[])frame.Clone();
+                BinaryPrimitives.WriteInt32LittleEndian(patched.AsSpan(offset), hostile);
+
+                var exception = Assert.Throws<InvalidDataException>(
+                    () => MessageSerializer.Deserialize<FallbackCollections>(patched));
+
+                Assert.Contains("negative but not -1", exception.Message);
+            }
+
+            // Reverse guard: -1 still decodes as null, so the tightening did not change the null contract.
+            var nulled = NullOutCollection(frame, offset, payloadLength);
+            var decoded = MessageSerializer.Deserialize<FallbackCollections>(nulled);
+
+            Assert.True(read(decoded) is null, $"{name}: -1 must still decode as null");
+        }
+    }
+
+    /// <summary>The fallback-only collection shapes (bulk loop, variable-size loop, IList) with their wire pattern.</summary>
+    static (string Name, byte[] Frame, byte[] Pattern, int PayloadLength, Func<FallbackCollections, object?> Read)[] FallbackCollectionShapes()
+    {
+        (string Name, byte[] Frame, byte[] Pattern, int PayloadLength, Func<FallbackCollections, object?> Read)[] shapes =
+        {
+            ("List<int> (fallback bulk loop)",
+                MessageSerializer.Serialize(new FallbackCollections { Bulk = new List<int> { 1, 2, 3 } }),
+                new byte[] { 3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0 },
+                12,
+                message => message.Bulk),
+            ("List<string> (fallback variable loop)",
+                MessageSerializer.Serialize(new FallbackCollections { Texts = new List<string> { "a" } }),
+                new byte[] { 1, 0, 0, 0, 1, 0, 0, 0, (byte)'a' },
+                5,
+                message => message.Texts),
+            ("IList<byte> (fallback bulk loop)",
+                MessageSerializer.Serialize(new FallbackCollections { Codes = new List<byte> { 9, 8 } }),
+                new byte[] { 2, 0, 0, 0, 9, 8 },
+                2,
+                message => message.Codes),
+        };
+
+        return shapes;
+    }
+
+    /// <summary>Rewrites a collection prefix to -1 and drops that collection's payload bytes (the writer's null encoding).</summary>
+    static byte[] NullOutCollection(byte[] frame, int prefixOffset, int payloadLength)
+    {
+        var nulled = new byte[frame.Length - payloadLength];
+        Array.Copy(frame, 0, nulled, 0, prefixOffset);
+        BinaryPrimitives.WriteInt32LittleEndian(nulled.AsSpan(prefixOffset), -1);
+        Array.Copy(frame, prefixOffset + 4 + payloadLength, nulled, prefixOffset + 4, frame.Length - prefixOffset - 4 - payloadLength);
+        return nulled;
+    }
+
     static FallbackNode BuildChain(int links)
     {
         var head = new FallbackNode { Label = "n0" };

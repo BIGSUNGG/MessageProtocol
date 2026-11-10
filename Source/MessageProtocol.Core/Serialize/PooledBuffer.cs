@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Threading;
 
 namespace MessageProtocol.Serialize
 {
@@ -12,6 +13,8 @@ namespace MessageProtocol.Serialize
     /// makes a copy; if copies did not share the holder, one copy's Dispose would be invisible to the others and the same
     /// array would return to the pool twice (the next renter would see someone else's data — Known-Issues KI-37). The shared
     /// holder lets all copies observe a single returned state, and whichever copy Disposes first leaves the rest with empty views.
+    /// The "exactly once" promise also holds when copies are disposed concurrently on different threads (the array is
+    /// claimed atomically, see <see cref="Owner.ReturnToPoolOnce"/>).
     /// </remarks>
     public struct PooledBuffer : IDisposable
     {
@@ -22,13 +25,23 @@ namespace MessageProtocol.Serialize
             public int Length;
             public bool FromPool;
 
+            /// <summary>
+            /// Returns the array to the shared pool at most once per rented array — thread-safe.
+            /// </summary>
+            /// <remarks>
+            /// The array is claimed with a single atomic exchange, so concurrent Dispose calls on copies (each on its own
+            /// thread) cannot both win the claim. A plain "if (Buffer is null) return;" check does not close that window:
+            /// two threads can read the same non-null field and both return the same array, and the next renter then gets
+            /// an array that another message is still writing (Known-Issues KI-37).
+            /// </remarks>
             public void ReturnToPoolOnce()
             {
-                if (!FromPool || Buffer is null) return;
-                ArrayPool<byte>.Shared.Return(Buffer);
-                Buffer = null;
+                byte[]? buffer = Interlocked.Exchange(ref Buffer, null);
+                if (buffer is null) return; // lost the claim — another copy already returned this array
                 Length = 0;
+                bool fromPool = FromPool;
                 FromPool = false;
+                if (fromPool) ArrayPool<byte>.Shared.Return(buffer);
             }
         }
 
@@ -42,6 +55,12 @@ namespace MessageProtocol.Serialize
         [Obsolete("Unused across DS_MessageProtocol, its tests, Sandbox, and the DS_RPC sibling stack (audited 2026-09-08); candidate for removal in the next major version.", error: false)]
         public static PooledBuffer Empty => default;
 
+        /// <summary>Creates an owning buffer over <paramref name="rented"/>, showing only its first <paramref name="length"/> bytes.</summary>
+        /// <remarks>
+        /// <paramref name="rented"/> must be an array borrowed from the shared pool — Dispose returns it there, and
+        /// returning an array from another source (a plain <c>new byte[]</c> or a different pool) can throw a pool
+        /// size-mismatch exception or corrupt that pool.
+        /// </remarks>
         public static PooledBuffer FromRented(byte[] rented, int length)
         {
             if (rented == null) throw new ArgumentNullException(nameof(rented));

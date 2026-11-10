@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using MessageProtocol;
 using MessageProtocol.Serialize;
@@ -506,6 +507,71 @@ public class PooledBufferCopyOwnershipTests
     }
 
     [Fact]
+    public void concurrent_dispose_of_copies_returns_to_pool_exactly_once()
+    {
+        // KI-37 closed the sequential double Dispose; the concurrent window (check "is the array still mine?" → return)
+        // stayed open: two copies disposed at the same instant on two threads could both return the same array, and the
+        // next renter then sees another message's data. Four copies of one pooled buffer now race on the same owner; a
+        // double return leaves the array twice in one size bucket, so two of the follow-up rents hand out the same
+        // instance. The rents run on the disposing threads on purpose — the shared pool keeps returned arrays in
+        // per-thread stacks, so a duplicate is only observable from the thread that returned it.
+        const int rounds = 500;
+        const int workers = 4;
+        const int rentsPerWorker = 2;
+        // The serializer's writer rents DefaultStreamCapacity, so this request maps back to the same bucket.
+        const int bucketSize = MessageWireFormat.DefaultStreamCapacity;
+
+        var duplicates = new List<string>();
+
+        for (int round = 0; round < rounds && duplicates.Count == 0; round++)
+        {
+            var pooled = MessageSerializer.SerializePooled(new Fixtures.FlatMessage { Value = round });
+            var copies = new[] { pooled, pooled, pooled, pooled }; // every element is a struct copy sharing the Owner
+
+            var rented = new byte[workers * rentsPerWorker][];
+            var allDisposed = new Barrier(workers);
+            var rentsMayStart = new Barrier(workers);
+            var threads = new Thread[workers];
+
+            for (int t = 0; t < workers; t++)
+            {
+                int worker = t;
+                threads[t] = new Thread(() =>
+                {
+                    allDisposed.SignalAndWait();  // all four Disposes enter at once
+                    copies[worker].Dispose();
+                    rentsMayStart.SignalAndWait(); // no rent before every Dispose has finished
+                    for (int r = 0; r < rentsPerWorker; r++)
+                    {
+                        rented[worker * rentsPerWorker + r] = ArrayPool<byte>.Shared.Rent(bucketSize);
+                    }
+                });
+            }
+
+            foreach (var thread in threads) thread.Start();
+            foreach (var thread in threads) thread.Join();
+
+            try
+            {
+                var seen = new HashSet<byte[]>(ArrayIdentityComparer.Instance);
+                foreach (byte[] array in rented)
+                {
+                    if (!seen.Add(array))
+                    {
+                        duplicates.Add($"round {round}: the pool handed out the same array twice after a concurrent Dispose");
+                    }
+                }
+            }
+            finally
+            {
+                foreach (byte[] array in rented) ArrayPool<byte>.Shared.Return(array);
+            }
+        }
+
+        Assert.True(duplicates.Count == 0, string.Join("\n", duplicates));
+    }
+
+    [Fact]
     public void negative_getspan_is_rejected_with_contract_exception()
     {
         var writer = MessageBufferWriter.Create();
@@ -536,6 +602,16 @@ public class PooledBufferCopyOwnershipTests
 
         Assert.Equal(4, writer.Length);
         Assert.Equal(77, new MessageBufferReader(writer.WrittenReadOnlySpan).ReadInt32());
+    }
+
+    /// <summary>Reference identity — the duplicate assertion above must not be satisfied by content equality.</summary>
+    sealed class ArrayIdentityComparer : IEqualityComparer<byte[]>
+    {
+        public static readonly ArrayIdentityComparer Instance = new ArrayIdentityComparer();
+
+        public bool Equals(byte[]? x, byte[]? y) => ReferenceEqualityComparer.Instance.Equals(x, y);
+
+        public int GetHashCode(byte[] obj) => ReferenceEqualityComparer.Instance.GetHashCode(obj);
     }
 }
 

@@ -2,6 +2,15 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-10 (1) (상용 서버 하드닝 — 신뢰 경계 3건: KI-44·45·46)
+
+- **KI-44 해결** — `PooledBuffer` 사본을 **서로 다른 스레드**가 동시에 Dispose 하면 같은 대여 배열이 `ArrayPool` 에 두 번 반납되던 제품 레이스(KI-37 의 남은 창). 배열 필드를 `Interlocked.Exchange(ref Buffer, null)` 로 원자 회수해 승자만 반납. 브로드캐스트(1회 직렬화 → N세션 송신 큐 → 각 IO 완료 스레드 Dispose)에서 세션 간 데이터 혼입으로 이어지는 경로였다.
+- **KI-45 해결** — 컬렉션 길이 접두사 판독 5개 변형이 −2…`int.MinValue` 를 전부 null 로 복호하던 것을 문자열(KI-6)과 같은 정책으로 통일: −1 만 null, 그 밖의 음수는 `InvalidDataException`(RG-02 잔존).
+- **KI-46 해결** — `MessageBufferReader.ReadBoolean` 이 0 이 아닌 모든 바이트를 true 로 받아들이던 것을 0·1 한정으로 강화(RG-07 잔존).
+- 세 변경 모두 **정상 프레임 결과 불변**(writer 는 −1/≥0 길이와 0·1 bool 만 기록)이며 와이어 포맷·공개 API 시그니처·의존성·버전(3.2.1) 변경 없음.
+- 회귀 테스트 9개 추가(동시 Dispose 1 · 컬렉션 음수 길이 3 · bool 5). 이빨 확인: 제품 수정을 각각 되돌리면 해당 테스트가 실패. 테스트 332→341(net8.0·net9.0 각각), Sandbox 종료 코드 0, Release 빌드 오류 0.
+- 상세: [Known-Issues](../06-Troubleshooting/Known-Issues.md) KI-44·45·46
+
 ## 2026-09-30 (2) (공개 API 변경 → Skills 반영 규칙 — AGENTS.md)
 
 - **AGENTS.md 핵심 원칙 1(문서 우선)에 "Skills 갱신" 규칙 추가** — 공개 API(공개 타입·메서드·MSGPROT 진단·예외 동작)를 추가·수정·제거했을 때는 같은 세션에서 `skills/messageprotocol/SKILL.md` 에도 반영. 트리거는 README 갱신 규칙과 동일한 공개 API 변경 기준. 결정 배경·기각된 대안(절차+훅 방식): [ADR-0009](../05-Decisions/ADR-0009-Skills-Sync-Rule.md)

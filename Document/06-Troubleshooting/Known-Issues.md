@@ -403,6 +403,18 @@ KI-8(카테고리 마스킹) 실험이 드러낸 더 넓은 사각지대다. `[S
 
 조치 방향: 판정 가능한 사실(abstract·어셈블리 경계)만으로 `new` 판정 보강 → 완료. 남은 꼬리(KI-28 과 동일): MSGPROT002·003·005·007 로 거부되는 소스 베이스는 이미 컴파일 오류 진단이 떠 CS0109 하나가 더해져도 실질 영향이 없어 반영하지 않는다.
 
+### KI-44. 사본 동시 Dispose → 같은 대여 배열의 이중 ArrayPool.Return (해결)
+
+**상태: 해결 (2026-11-10, 상용화 하드닝 재검토).** KI-37 이 공유 `Owner` 홀더로 단일 스레드 이중 반납을 막았지만, `Owner.ReturnToPoolOnce` 의 검사와 반납은 원자적이지 않았다(`if (!FromPool || Buffer is null) return;` → `Return(Buffer)` → `Buffer = null`). 같은 `PooledBuffer` 의 사본 2개를 **서로 다른 스레드**가 동시에 Dispose 하면 둘 다 검사를 통과해 같은 배열이 두 번 반납되고, 이후 두 대여자가 같은 배열을 공유해 서로의 메시지를 덮어쓴다(세션 간 데이터 혼입 — KI-37 과 같은 결함 부류). 게임 서버의 브로드캐스트 경로(한 번 직렬화한 버퍼를 N개 세션 송신 큐에 넘기고 각 IO 완료 스레드가 Dispose)에서 실재하는 형태이고, README·Public-API 는 스레드 조건 없이 "정확히 한 번"을 약속하고 있었다. 수정: 배열 필드를 `Interlocked.Exchange(ref Buffer, null)` 로 원자적으로 회수해 **승자 한 명만** 반납하도록 바꿨다(패자는 즉시 반환, 풀 무접촉). 정상·손상 입력의 와이어 결과는 불변이고 공개 API 표면도 그대로다. 회귀 테스트 1개: `PooledBufferCopyOwnershipTests.concurrent_dispose_of_copies_returns_to_pool_exactly_once` — 500라운드 × 4스레드 Barrier 동시 Dispose 후 같은 버킷에서 8개를 대여해 참조 중복 0을 단언(대여는 반납 스레드에서 수행 — 풀 반납 스택이 스레드 지역이라 메인 스레드 대여로는 관측되지 않는다). 이빨 확인: 옛 코드로 되돌리면 1라운드에서 실패. 테스트 332→341.
+
+### KI-45. 컬렉션 길이 접두사의 임의 음수를 null 로 복호 (해결)
+
+**상태: 해결 (2026-11-10, 상용화 하드닝 재검토).** 문자열은 KI-6 에서 "−1 만 null, 그 밖의 음수는 `InvalidDataException`" 으로 강화했는데, 컬렉션 판독 5개 변형(배열 벌크·배열 루프·`List` CollectionsMarshal·`List` 벌크 폴백·`List` 가변 폴백)은 `if (__len < 0)` 로 **−2 … `int.MinValue` 전부**를 null 로 복호하고 있었다(Improvement-Review RG-02 잔존). 변조 프레임이 즉시 거부되지 않고 정상 null 로 통과하며, writer 는 −1 만 쓰므로 이 왕복(`-2 → null → -1 → null`)이 멱등이라 차등 퍼저(KI-41)의 재직렬화 오라클로도 잡히지 않았다. 수정: 5개 변형 모두 `== MessageWireFormat.NullSizedPayloadLength` 일 때만 null, 그보다 작으면 안내 `InvalidDataException` — 정상 프레임(−1 또는 ≥0)은 불변. 회귀 테스트 3개: `CollectionGuardTests.negative_length_prefix_below_minus_one_is_rejected_for_every_collection_shape`(−2·`int.MinValue`, 배열·고정 리스트·가변 배열·`IList`), `CollectionGuardTests.minus_one_length_prefix_still_decodes_as_null_for_every_collection_shape`(역방향 가드), `NetStandardFallbackTests.negative_collection_length_prefix_is_rejected_on_fallback_path`(netstandard2.1 폴백 프로필 + −1 역방향 가드). 이빨 확인: 5개 지점을 `< 0` 으로 되돌리면 실패.
+
+### KI-46. `ReadBoolean` 이 0 이 아닌 모든 바이트를 true 로 판독 (해결)
+
+**상태: 해결 (2026-11-10, 상용화 하드닝 재검토).** `MessageBufferReader.ReadBoolean` 은 `ReadByte() != 0` 이라 2–255 를 전부 true 로 받아들였다(Improvement-Review RG-07 잔존). writer 는 0/1 만 쓰므로 정상 프레임에는 영향이 없지만, 손상·변조 프레임의 bool 슬롯이 조용히 true 로 승격되고 그 뒤 바이트가 밀려 프레임이 역동기화된다. 수정: 0·1 만 허용하고 그 밖은 바이트 값을 담은 `InvalidDataException`(0xNN, "expected 0 or 1")으로 거부 — 핫 경로 비용은 비교 1회이고 예외 경로는 `NoInlining` 헬퍼. 회귀 테스트 3개: `BooleanStrictnessTests.reader_rejects_boolean_bytes_other_than_zero_and_one`(2·0xFF), `BooleanStrictnessTests.reader_accepts_zero_and_one`(역방향 가드), `BooleanStrictnessTests.boolean_field_bytes_other_than_zero_and_one_are_rejected`(`AllTypesMessage.Bool` 프레임 패치 + 헤더 오프셋 레이아웃 핀 + 정상 0/1 왕복). 이빨 확인: `ReadBoolean` 을 옛 한 줄로 되돌리면 5개 중 3개 실패.
+
 ## 관련
 
 - [Feature-Spec](../02-Architecture/Feature-Spec.md)
