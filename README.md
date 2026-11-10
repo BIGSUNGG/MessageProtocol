@@ -72,7 +72,7 @@ byte[] bytes = MessageSerializer.Serialize(msg);
 var decoded = MessageSerializer.Deserialize<PlayerSpawn>(bytes);
 ```
 
-That's it — generated message types **register themselves** on module load via a generated `[ModuleInitializer]`; no manual registration is required. Allocation-sensitive send loops can use the pooled path instead of `Serialize` (see [Cautions](#cautions)):
+That's it — generated message types **register themselves** at first use via a generated `[ModuleInitializer]` (the CLR runs a module initializer just before the first method execution or static field access in that assembly — *not* when the assembly is loaded); no manual registration is required. Allocation-sensitive send loops can use the pooled path instead of `Serialize` (see [Cautions](#cautions)):
 
 ```csharp
 using (var pooled = MessageSerializer.SerializePooled(msg))
@@ -228,6 +228,7 @@ The generated text is deterministic. The generator also validates your protocol 
 | `DeserializeExact<T>(...)` | Strict variant — the frame must be consumed exactly; leftover bytes fail with `InvalidDataException` |
 | `RegisterHasIdMessage<T>()` / `RegisterNonIdMessage<T>()` | Manual registration (including delegate overloads) |
 | `RegisterType(Type)` | Reflection-based registration (manual implementations) |
+| `RegisterAssembly(Assembly)` | Runs that assembly's generated `[ModuleInitializer]` now — the receive-only startup hook (see Cautions) |
 | `RegisterGenericConstruction<T>(classId)` / `GetGenericClassId<T>()` | Generic construction registry |
 
 Manual message implementation is supported: expose the same contract shape (`IMessageSerializable<T>` or `IHasIdMessageSerializable<T>`) and register it. With manual implementations you write the header yourself — header byte first, then the 3-byte ID.
@@ -247,7 +248,7 @@ Manual message implementation is supported: expose the same contract shape (`IMe
 
 **`SerializePooled` returns a pooled buffer you must dispose.** The returned `PooledBuffer` owns a rented buffer — call `Dispose` after use (the buffer goes back to the pool). `Dispose` is idempotent and safe on any struct copy: copies share one ownership holder, so no matter which copy disposes, the pool return happens exactly once.
 
-**Deserialization rejects untrusted input at the entry point — by design.** Foreign-type bytes, forged headers, out-of-range reference tags, invalid UTF-8, negative string-length prefixes (other than the `-1` null marker), oversized collection length prefixes, and invalid `decimal` flags all throw (`InvalidDataException` or similar) instead of quietly reinterpreting data. Nested object depth is capped per buffer — default **64** on both read and write; exceeding it throws `InvalidDataException` on read / `InvalidOperationException` on write. This guard prevents unrecoverable stack overflows from hostile or accidental deep/cyclic graphs. For legitimately deep graphs, raise the cap on **both sides**:
+**Deserialization rejects untrusted input at the entry point — by design.** Foreign-type bytes, forged headers, a generic frame whose construction ClassId does not match the requested construction (same declaration MessageId, other `[GenericMessage]` declaration), out-of-range reference tags, invalid UTF-8, negative string-length prefixes (other than the `-1` null marker), oversized collection length prefixes, and invalid `decimal` flags all throw (`InvalidDataException` or similar) instead of quietly reinterpreting data. Nested object depth is capped per buffer — default **64** on both read and write; exceeding it throws `InvalidDataException` on read / `InvalidOperationException` on write. This guard prevents unrecoverable stack overflows from hostile or accidental deep/cyclic graphs. For legitimately deep graphs, raise the cap on **both sides**:
 
 ```csharp
 var reader = new MessageBufferReader(buffer, maxNestingDepth);
@@ -259,6 +260,15 @@ var writer = MessageBufferWriter.Create(initialCapacity, maxNestingDepth);
 **Concrete base-typed members drop derived members (warning `MSGPROT012`).** If a member's static type is a non-abstract message type that has derived message types, instances are written as the declared base — derived-only fields are lost without an exception. Declare the base `abstract` to switch to polymorphic runtime dispatch.
 
 **No schema evolution.** Member layout is frozen once shipped: both peers must agree on member set and order (ADR-0006). Use `DeserializeExact` when you want trailing bytes to fail loudly instead of being tolerated as transport padding.
+
+**Receive-only processes must prepare the protocol assembly at startup.** Registration happens in a generated `[ModuleInitializer]`, and the CLR runs a module initializer *lazily* — just before the first method execution or static field access in that assembly, **not** when the assembly is loaded. A server that references the protocol assembly only through `typeof` (a very common way to build a handler table) never triggers it, so its first client frame fails with `KeyNotFoundException` (the message spells out the wire id/flags/category and this exact cause). The send side recovers on its own (`Serialize` falls back to reflection registration because it has the concrete type); the receive side has only an id read off the wire, so call:
+
+```csharp
+// once at startup, before the first frame is read
+MessageSerializer.RegisterAssembly(typeof(SomeProtocolMessage).Assembly);
+```
+
+It is idempotent (a module initializer runs at most once) and safe after the lazy trigger already fired. Alternatively touch any static member of a protocol type once. If the same `KeyNotFoundException` persists after that, the id genuinely is not registered — compare the flags/category/value decomposition in the message against the sender.
 
 **`NonIdMessage` types cannot be routed by object deserialization.** `MessageSerializer.Deserialize(bytes)` (object dispatch) works for ID-carrying messages only; `NonId` frames are rejected with `InvalidDataException`. Use `Deserialize<T>` for those.
 

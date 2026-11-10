@@ -148,10 +148,22 @@ namespace MessageProtocol.CodeGenerator.Generate
                 sb.AppendLine($@"{indent}    }}");
                 if (typeMeta.IsGenericWireMessage)
                 {
-                    // Consume the 3 bytes of construction class ID (routing already used it).
-                    sb.AppendLine($@"{indent}    reader.ReadByte();");
-                    sb.AppendLine($@"{indent}    reader.ReadByte();");
-                    sb.AppendLine($@"{indent}    reader.ReadByte();");
+                    // KI-5 stopped at the 4-byte MessageId: the 3 construction ClassId bytes were read and thrown away because
+                    // "routing already used it". That holds only for the object-dispatch entry, which routed on (MessageId, ClassId);
+                    // the direct generic entry (`Deserialize<Env<int>>(bytes)`) and a delegated read from outside the graph never
+                    // route, so a frame of a *different* construction of the same declaration (same MessageId, different ClassId)
+                    // was silently reinterpreted as this construction - the defect class KI-5 closed for message types.
+                    // The ClassId is therefore verified against the construction registered for this closed type. An unregistered
+                    // construction (0) keeps the previous behaviour, so no wire byte and no valid frame changes meaning.
+                    sb.AppendLine($@"{indent}    byte __classIdB1 = reader.ReadByte();");
+                    sb.AppendLine($@"{indent}    byte __classIdB2 = reader.ReadByte();");
+                    sb.AppendLine($@"{indent}    byte __classIdB3 = reader.ReadByte();");
+                    sb.AppendLine($@"{indent}    uint __classId = ((uint)__classIdB1 << 16) | ((uint)__classIdB2 << 8) | __classIdB3;");
+                    sb.AppendLine($@"{indent}    uint __expectedClassId = MessageSerializer.GetGenericClassId<{typeMeta.DeclarationName}>();");
+                    sb.AppendLine($@"{indent}    if (__expectedClassId != 0 && __classId != __expectedClassId)");
+                    sb.AppendLine($@"{indent}    {{");
+                    sb.AppendLine($@"{indent}        throw new System.IO.InvalidDataException($""Wire construction ClassId 0x{{__classId:X6}} (bytes {{__classIdB1:X2}} {{__classIdB2:X2}} {{__classIdB3:X2}}) does not match the construction registered for {typeName} (expected ClassId 0x{{__expectedClassId:X6}}); the bytes belong to a different construction of the same generic declaration (same MessageId) or are corrupt."");");
+                    sb.AppendLine($@"{indent}    }}");
                 }
                 sb.AppendLine($@"{indent}    var __context = default(MessageSerializer.DeserializeContext);");
                 if (rootModel.IsReferenceType)

@@ -249,6 +249,39 @@ namespace MessageProtocol.Serialize
             }
         }
 
+        /// <summary>
+        /// Runs the module initializer of <paramref name="assembly"/> now, instead of waiting for the CLR's lazy trigger.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Generated messages register themselves from an <c>[ModuleInitializer]</c>, and the CLR runs a module initializer lazily -
+        /// just before the first method execution or the first static field access in that assembly, not when the assembly is loaded.
+        /// A receive-only process (for example a server that references the protocol assembly only through <c>typeof</c> while building
+        /// its handler table) therefore meets its first client frame with an empty dispatch table and fails with
+        /// <see cref="KeyNotFoundException"/> ("not registered"). The send side recovers lazily through <see cref="RegisterType"/>
+        /// because it always has the concrete type; the receive side has only an id read off the wire and needs this entry point.
+        /// </para>
+        /// <para>
+        /// Calling it once at startup is enough; calling it again is safe. A module initializer runs at most once, so a repeated call
+        /// (or a call after the lazy trigger already fired) returns immediately instead of registering twice - a second real
+        /// registration of the same types would fail with "already registered".
+        /// </para>
+        /// <para>
+        /// An exception thrown by the module initializer (for example a MessageId conflict between two protocol assemblies) propagates
+        /// unchanged, with its original stack trace: no catch/rethrow layer is inserted, so the cause is never replaced by a wrapper.
+        /// </para>
+        /// </remarks>
+        /// <param name="assembly">Assembly whose module initializer should run - typically the generated protocol assembly.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="assembly"/> is <see langword="null"/>.</exception>
+        public static void RegisterAssembly(Assembly assembly)
+        {
+            if (assembly is null) throw new ArgumentNullException(nameof(assembly));
+
+            // The compiler puts every [ModuleInitializer] body into the module's <Module>..cctor, so running the module constructor
+            // executes the generated registrations. Available on both target frameworks (netstandard2.1 and net6.0).
+            RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
+        }
+
         static Func<T, byte[]> CreateSerializeBytesWrapper<T>(TypedSerializeRefAction<T> serialize)
         {
             return message =>

@@ -150,7 +150,7 @@ namespace MessageProtocol.Serialize
                 uint classId = (uint)data[4] << 16 | (uint)data[5] << 8 | data[6];
                 if (!_genericReaderDispatch.TryGetValue(GenericDispatchKey(messageId, classId), out var genericInvoker))
                 {
-                    throw new KeyNotFoundException($"Generic message type with ID {messageId} and ClassId {classId} is not registered.");
+                    throw CreateNotRegisteredException(header, messageId, classId, generic: true);
                 }
 
                 var genericReader = new MessageBufferReader(data);
@@ -161,13 +161,46 @@ namespace MessageProtocol.Serialize
 
             if (!_readerDispatch.TryGetValue(messageId, out var invoker))
             {
-                throw new KeyNotFoundException($"Message type with ID {messageId} is not registered.");
+                throw CreateNotRegisteredException(header, messageId, 0u, generic: false);
             }
 
             var reader = new MessageBufferReader(data);
             var value = invoker(ref reader);
             consumed = reader.Position;
             return value;
+        }
+
+        /// <summary>
+        /// Builds the "not registered" failure for a frame that no dispatch entry matches. The receive side has no lazy fallback
+        /// (the send side recovers through <see cref="RegisterType"/>): the tables are filled only by the generated
+        /// <c>[ModuleInitializer]</c>, and the CLR runs a module initializer lazily - just before the first method execution or static
+        /// field access in that assembly, not when the assembly is loaded. A receive-only process that never executes a protocol-assembly
+        /// member (for example one that only takes <c>typeof</c> of protocol types to build its handler table) therefore meets its first
+        /// frame with an empty table, and the bare "not registered" text gave no way to find that cause.
+        /// </summary>
+        /// <remarks>
+        /// The exception type stays <see cref="KeyNotFoundException"/> - part of the published dispatch contract (known rejection type for
+        /// callers and for the fuzz harness) - and the text keeps its former prefix, then adds the wire decomposition and the recovery steps.
+        /// NoInlining keeps the string building out of the hot dispatch bodies, as with <see cref="ThrowTrailingBytes"/>.
+        /// </remarks>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static KeyNotFoundException CreateNotRegisteredException(byte headerByte, uint messageId, uint classId, bool generic)
+        {
+            var flags = MessageWireFormat.GetFlags(headerByte);
+            string key = generic
+                ? $"Generic message type with ID {messageId} and ClassId {classId} is not registered"
+                : $"Message type with ID {messageId} is not registered";
+
+            return new KeyNotFoundException(
+                $"{key} (wire header 0x{headerByte:X2} = flags {flags} (0x{(byte)flags:X2}), category {MessageWireFormat.GetCategory(headerByte)}; " +
+                $"wire MessageId 0x{messageId:X8}" + (generic ? $", wire ClassId 0x{classId:X6}" : string.Empty) + "). " +
+                "The dispatch tables are filled only by the protocol assembly's generated [ModuleInitializer], and the CLR runs that initializer lazily - " +
+                "just before the first method execution or static field access in that assembly, not when the assembly is loaded. A receive-only process that " +
+                "never executes a protocol-assembly member (for example one that only uses typeof to build its handler table) therefore reaches its first frame " +
+                $"with an empty table. Call MessageSerializer.{nameof(RegisterAssembly)} with the protocol assembly at startup " +
+                "(MessageSerializer.RegisterAssembly(typeof(SomeProtocolMessage).Assembly)), or use a protocol type once - any static member access - and this " +
+                "frame routes. If that assembly is already initialized, the id simply is not part of the protocol: compare the wire decomposition above against " +
+                "the sender's id layout (flags, category, value) and against the ids the receiving build registered.");
         }
 
         /// <summary>Full-consumption check failure — reported as illegal wire content (distinct from boundary/argument errors).</summary>
@@ -204,12 +237,12 @@ namespace MessageProtocol.Serialize
                 uint classId = (uint)unread[4] << 16 | (uint)unread[5] << 8 | unread[6];
                 if (!_genericReaderDispatch.TryGetValue(GenericDispatchKey(messageId, classId), out invoker))
                 {
-                    throw new KeyNotFoundException($"Generic message type with ID {messageId} and ClassId {classId} is not registered.");
+                    throw CreateNotRegisteredException(unread[0], messageId, classId, generic: true);
                 }
             }
             else if (!_readerDispatch.TryGetValue(messageId, out invoker))
             {
-                throw new KeyNotFoundException($"Message type with ID {messageId} is not registered.");
+                throw CreateNotRegisteredException(unread[0], messageId, 0u, generic: false);
             }
 
             // This is a public entry point, so a manual implementation may keep using the same reader after an exception — pair the calls in a finally.

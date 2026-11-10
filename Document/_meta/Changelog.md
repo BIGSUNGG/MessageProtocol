@@ -2,6 +2,12 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-10 (6) (상용 서버 하드닝 — KI-53·54: 제네릭 ClassId 검증·수신 측 등록)
+
+- **KI-53 해결** — 제네릭 판독이 ClassId 3바이트를 검증 없이 버려, 직접 제네릭 진입·그래프 밖 위임에서 같은 선언의 **다른 구성** 프레임이 조용히 재해석되던 KI-5 계열 사각지대. 등록된 ClassId 와 비교해 불일치는 `InvalidDataException`, 미등록(0)은 종전 수락 경로 유지 — 정상 프레임·와이어 불변.
+- **KI-54 해결** — 수신 측 object 디스패치에 회복 경로가 없어, 프로토콜 DLL 을 분리하고 그 멤버를 한 번도 실행하지 않은 서버에서 **첫 클라이언트 프레임이 `KeyNotFoundException`** 으로 실패하던 문제. 하위 호환 공개 API **`MessageSerializer.RegisterAssembly(Assembly)`** 추가(`RunModuleConstructor`, 멱등) + 미등록 예외 메시지에 헤더 분해·`RegisterAssembly` 안내(예외 타입 불변). README·Public-API·SKILL 의 "module load" 서술 정정.
+- 회귀 테스트 7개(GenericClassIdValidationTests 4 · ReceiveSideRegistrationTests 3). 이빨 확인: ClassId 검사 무력화 시 4개 중 2개 실패. 테스트 361→368.
+
 ## 2026-11-10 (5) (상용 서버 하드닝 — KI-51·52: 진단 신설 MSGPROT019·020)
 
 - **KI-51 해결** — `private`/`protected` 중첩 메시지의 생성 `[ModuleInitializer]` 가 CS8814 로 컴파일 실패하던 형태를 새 진단 **MSGPROT019**(Error)로 거부. `CanUseModuleInitializer` 가 모듈 수준 접근성(internal 이상)을 확인하며, 제네릭 체인은 ADR-0003 대로 캐리어 경로 유지. 캐리어 게이트도 함께 갱신해 거부 선언이 CS0311 을 방출하지 않게 했다.

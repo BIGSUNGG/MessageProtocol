@@ -142,6 +142,7 @@ Anything else (`Dictionary<,>`, nullable value types, …) is rejected with MSGP
 | `DeserializeFromReader(ref MessageBufferReader)` | Object dispatch from a reader. |
 | `RegisterHasIdMessage<T>()` / `RegisterNonIdMessage<T>()` | Manual registration, including delegate overloads for hand-written serializers. |
 | `RegisterType(Type)` | Reflection-based registration for manual implementations. |
+| `RegisterAssembly(Assembly)` | Runs that assembly's generated `[ModuleInitializer]` immediately (`RuntimeHelpers.RunModuleConstructor`). Idempotent, and the startup hook for **receive-only** processes — see Exceptions/Auto-registration. |
 | `RegisterGenericConstruction<T>(classId)` / `GetGenericClassId<T>()` | Generic construction registry (manual scenarios / lookup; 0 = unregistered). |
 
 Choose the **generic** path when the static type is known (fastest, no boxing); choose the **object** path only when you genuinely need runtime-type dispatch (base-typed variables, routing by wire ID).
@@ -177,9 +178,9 @@ The generator reports misuse at compile time. Codes 007 and 009 are unassigned. 
 
 | Exception | Thrown when | Fix |
 | --------- | ----------- | --- |
-| `InvalidDataException` | Deserializing hostile/corrupt data: foreign-type bytes, forged headers, out-of-range reference tags, invalid UTF-8, negative string-length prefixes (other than the `-1` null marker), invalid `decimal` flags, nesting depth exceeded on read, trailing bytes with `DeserializeExact`, or a `NonId` frame passed to object dispatch | Treat as protocol corruption — validate transport framing; for `NonId` use `Deserialize<T>`; for expected trailing padding use plain `Deserialize` |
+| `InvalidDataException` | Deserializing hostile/corrupt data: foreign-type bytes, forged headers, a generic frame whose **construction ClassId** does not match the requested construction (same declaration MessageId, registered ClassId mismatch), out-of-range reference tags, invalid UTF-8, negative string-length prefixes (other than the `-1` null marker), invalid `decimal` flags, nesting depth exceeded on read, trailing bytes with `DeserializeExact`, or a `NonId` frame passed to object dispatch | Treat as protocol corruption — validate transport framing; for `NonId` use `Deserialize<T>`; for expected trailing padding use plain `Deserialize` |
 | `InvalidOperationException` | Nesting depth exceeded on **write**; duplicate registration of the same type (`RegisterType`/manual registration); serializing an **undeclared generic construction**; invalid attribute constructor arguments (e.g. `ClassId = 0`, id > 2^24-1); a manually registered type missing its contract members | Raise the depth cap on the writer; register the construction with `[GenericMessage]`; fix the attribute arguments |
-| `KeyNotFoundException` | Object dispatch (`Deserialize(byte[])`) on a header MessageId that is not registered (message from another protocol/version, or type never registered) | Ensure both sides register the type; check protocol version match |
+| `KeyNotFoundException` | Object dispatch (`Deserialize(byte[])`) on a header MessageId that is not registered (message from another protocol/version, type never registered, or **the protocol assembly's module initializer has not run yet**) | Call `MessageSerializer.RegisterAssembly(typeof(SomeProtocolMessage).Assembly)` once at startup in receive-only processes (it is idempotent), then ensure both sides register the type; check protocol version match |
 | `EndOfStreamException` | Buffer ends mid-message, or a collection length prefix exceeds the remaining buffer (truncated frame) | Fix transport framing / message-length prefixing |
 | `ArgumentException` / `ArgumentNullException` / `ArgumentOutOfRangeException` | Null message or buffer arguments; invalid capacity/depth values passed to writers/readers | Fix the call arguments |
 | `TypeInitializationException` (at first serializer use) | Module-load auto-registration failed — most commonly a cross-assembly duplicate wire MessageId that compile-time analysis could not see | Reconcile ids across assemblies; the inner exception names the colliding type |
@@ -231,7 +232,7 @@ For custom framing, write/read payloads directly:
 
 ### Generic constructions — manual control
 
-Beyond `[GenericMessage]`: `RegisterGenericConstruction<T>(classId)` registers a closed construction at runtime, `GetGenericClassId<T>()` looks up the ClassId (0 = unregistered). A registered construction requires `public static uint MessageId` and `public static T Deserialize(ref MessageBufferReader)` on the type — the generator normally emits both. Object dispatch keys constructions by `(MessageId, ClassId)`.
+Beyond `[GenericMessage]`: `RegisterGenericConstruction<T>(classId)` registers a closed construction at runtime, `GetGenericClassId<T>()` looks up the ClassId (0 = unregistered). A registered construction requires `public static uint MessageId` and `public static T Deserialize(ref MessageBufferReader)` on the type — the generator normally emits both. Object dispatch keys constructions by `(MessageId, ClassId)`, and the generated reader re-verifies the 3-byte ClassId against that registration, so a frame of a *different* construction of the same declaration is rejected with `InvalidDataException` instead of being reinterpreted (dormant while the construction has no ClassId — 0).
 
 ### Manual message implementations (no generator)
 
@@ -259,7 +260,7 @@ Header layouts: byte 0 = flags (high nibble) + category (low nibble); ID message
 
 ### Auto-registration mechanics
 
-Generated code emits a `[ModuleInitializer]` per assembly that registers every declared message and construction at first load — the polyfill `ModuleInitializerAttribute` ships in the Core package for older toolchains. Consequences: no registration code is needed in normal apps; a bad registration (e.g. cross-assembly duplicate wire ID) surfaces as `TypeInitializationException` on first use, not at the call site.
+Generated code emits a `[ModuleInitializer]` per assembly that registers every declared message and construction — the polyfill `ModuleInitializerAttribute` ships in the Core package for older toolchains. The CLR runs a module initializer **at first use, not at assembly load**: just before the first method execution or static field access in that assembly. Consequences: no registration code is needed in normal apps; a bad registration (e.g. cross-assembly duplicate wire ID) surfaces as `TypeInitializationException` on first use, not at the call site; and a **receive-only process** that references protocol types only through `typeof` (a typical handler table) sees an empty dispatch table on its first frame — it gets `KeyNotFoundException` whose message names the cause, and the fix is `MessageSerializer.RegisterAssembly(typeof(SomeProtocolMessage).Assembly)` once at startup (idempotent; on netstandard2.1 and net6.0 it runs `RuntimeHelpers.RunModuleConstructor`).
 
 ### Unity / netstandard2.1 profile
 
