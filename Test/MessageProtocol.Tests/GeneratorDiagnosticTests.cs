@@ -636,7 +636,7 @@ public class GeneratorDiagnosticTests
         var typeMeta = new TypeMetadata(rootType, attributeReferences);
 
         bool emitted = MessageSerializeCodeEmitter.TryEmit(
-            typeMeta, attributeReferences, hasCollectionsMarshal: true, consumerAssembly: compilation.Assembly, out var code, out _);
+            typeMeta, attributeReferences, hasAsSpan: true, hasSetCount: true, consumerAssembly: compilation.Assembly, out var code, out _);
 
         Assert.True(emitted);
         Assert.NotNull(code);
@@ -843,11 +843,157 @@ public class GeneratorDiagnosticTests
         var typeMeta = new TypeMetadata(rootType, attributeReferences);
 
         bool emitted = MessageSerializeCodeEmitter.TryEmit(
-            typeMeta, attributeReferences, hasCollectionsMarshal: false, consumerAssembly: compilation.Assembly, out var code, out _);
+            typeMeta, attributeReferences, hasAsSpan: false, hasSetCount: false, consumerAssembly: compilation.Assembly, out var code, out _);
 
         Assert.True(emitted);
         Assert.NotNull(code);
         Assert.Contains("* 8 > reader.Remaining", code);
+    }
+
+    // ---------- CollectionsMarshal capability split: AsSpan (.NET 5+) vs SetCount (.NET 8+) (KI-50) ----------
+
+    // Core ships a net6.0 asset, so a net6.0/net7.0 consumer sees the CollectionsMarshal *type* and AsSpan while SetCount does
+    // not exist yet. The profile is driven through TryEmit (the same technique as the `hasAsSpan: false, hasSetCount: false` Unity
+    // profile above), because the driver running on net8.0/net9.0 can only produce the full-capability profile.
+    const string BulkListProfileSource = Header + """
+        [Message(MessageKind.Standalone, 1)]
+        public partial class BulkReadProfileMessage
+        {
+            public System.Collections.Generic.List<long>? Values { get; set; }
+        }
+        """ + Footer;
+
+    [Fact]
+    public void collections_marshal_without_setcount_uses_the_fallback_read_loop()
+    {
+        string code = EmitWithProfile("TestNs.BulkReadProfileMessage", hasAsSpan: true, hasSetCount: false);
+
+        // Write side keeps the AsSpan fast path (.NET 5+); the read side must not name the .NET 8+ SetCount at all.
+        Assert.Contains("CollectionsMarshal.AsSpan", code);
+        // Assert on the member call, not the bare word: the fixture class name would otherwise match itself.
+        Assert.DoesNotContain("CollectionsMarshal.SetCount", code);
+        // Fallback read: per-element read + indexer Add into the pre-sized List — the same values in the same order, so the
+        // frame a net8.0 writer produces still decodes here and vice versa.
+        Assert.Matches("__list[0-9]+\\.Add\\(", code);
+        Assert.Contains("* 8 > reader.Remaining", code);
+
+        // The whole point of the split: this text now compiles on a profile without SetCount instead of raising CS0117.
+        Assert.Empty(GetCompileErrors(BulkListProfileSource, code));
+    }
+
+    [Fact]
+    public void collections_marshal_with_setcount_keeps_the_bulk_read_path()
+    {
+        // Reverse guard: on a .NET 8+ profile (what net8.0/net9.0 consumers and this test project get) both halves of the fast
+        // path must survive — the split must not silently take the span copy away everywhere.
+        string code = EmitWithProfile("TestNs.BulkReadProfileMessage", hasAsSpan: true, hasSetCount: true);
+
+        Assert.Contains("CollectionsMarshal.SetCount(", code);
+        Assert.Contains("MemoryMarshal.AsBytes(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(", code);
+        Assert.DoesNotMatch("__list[0-9]+\\.Add\\(", code);
+
+        Assert.Empty(GetCompileErrors(BulkListProfileSource, code));
+    }
+
+    // ---------- Jagged array members (KI-49) ----------
+
+    // README and Feature-Spec F3 promise that the element type recurses; the write path and List<int[]> already did, but the array
+    // read built the creation expression from the element type *name*, so a jagged element (itself an array type) produced
+    // `new int[][__len]` — CS0178 (wrong rank specifier) in the consumer build, with no MSGPROT diagnostic. The length belongs to
+    // the outermost rank only: `new int[__len][]`.
+    [Fact]
+    public void jagged_array_member_generates_compilable_round_trip()
+    {
+        const string source = Header + """
+            public struct JaggedPoint
+            {
+                public int X { get; set; }
+                public int Y { get; set; }
+            }
+
+            public class JaggedNote
+            {
+                public string? Text { get; set; }
+            }
+
+            [Message(MessageKind.Standalone, 1)]
+            public partial class JaggedMessage
+            {
+                public int[][]? Grid { get; set; }
+                public string[][]? Rows { get; set; }
+                public JaggedPoint[][]? Shapes { get; set; }
+                public JaggedNote[][]? Notes { get; set; }
+            }
+            """ + Footer;
+
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(source);
+
+        Assert.DoesNotContain(diagnostics, d => d.Id == "AD0001");
+        Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("MSGPROT"));
+        Assert.Empty(compileErrors);
+
+        // Length on the outermost rank, one empty bracket group per rank of the element itself (primitive, string, nested struct,
+        // nested class).
+        Assert.Matches(@"new int\[__len[0-9]+\]\[\];", generated);
+        Assert.Matches(@"new string\[__len[0-9]+\]\[\];", generated);
+        Assert.Matches(@"new global::TestNs\.JaggedPoint\[__len[0-9]+\]\[\];", generated);
+        Assert.Matches(@"new global::TestNs\.JaggedNote\[__len[0-9]+\]\[\];", generated);
+        // Reverse guard against the pre-fix text `new int[][__len1]` (CS0178).
+        Assert.DoesNotContain("new int[][", generated);
+        Assert.DoesNotContain("new string[][", generated);
+
+        // Executable half: JaggedArrayMessage is generated by the analyzer **inside this test project** (the real net8.0/net9.0
+        // consumer profile), so compiling the fixture is already a consumer build of the emitted read; null and empty inner arrays
+        // are different wire values (-1 vs 0) and must stay distinguishable.
+        var message = new Fixtures.JaggedArrayMessage
+        {
+            Grid = new[] { new[] { 1, 2 }, null!, Array.Empty<int>() },
+            Rows = new[] { new[] { "a", "bb" }, null! },
+            Shapes = new[] { new[] { new Fixtures.JaggedCell { X = 1, Y = 2 } }, null!, Array.Empty<Fixtures.JaggedCell>() },
+            Lines = new[] { null!, new[] { new Fixtures.JaggedLine { Label = "x" }, null! } },
+        };
+
+        var roundTrip = Serialize.MessageSerializer.Deserialize<Fixtures.JaggedArrayMessage>(
+            Serialize.MessageSerializer.Serialize(message));
+
+        Assert.Equal(new[] { 1, 2 }, roundTrip.Grid![0]);
+        Assert.Null(roundTrip.Grid[1]);
+        Assert.Empty(roundTrip.Grid[2]);
+        Assert.Equal(new[] { "a", "bb" }, roundTrip.Rows![0]);
+        Assert.Null(roundTrip.Rows[1]);
+        Assert.Equal(1, roundTrip.Shapes![0]![0].X);
+        Assert.Equal(2, roundTrip.Shapes[0]![0].Y);
+        Assert.Null(roundTrip.Shapes[1]);
+        Assert.Empty(roundTrip.Shapes[2]!);
+        Assert.Null(roundTrip.Lines![0]);
+        Assert.Equal("x", roundTrip.Lines[1]![0].Label);
+        Assert.Null(roundTrip.Lines[1]![1]);
+    }
+
+    /// <summary>Emits one message type with an explicit CollectionsMarshal capability profile (the driver can only produce the full one).</summary>
+    static string EmitWithProfile(string metadataName, bool hasAsSpan, bool hasSetCount)
+    {
+        var compilation = CreateTpaCompilation(BulkListProfileSource);
+        var rootType = compilation.GetTypeByMetadataName(metadataName)!;
+        var attributeReferences = new AttributeReferences(compilation);
+        var typeMeta = new TypeMetadata(rootType, attributeReferences);
+
+        bool emitted = MessageSerializeCodeEmitter.TryEmit(
+            typeMeta, attributeReferences, hasAsSpan, hasSetCount, consumerAssembly: compilation.Assembly, out var code, out _);
+
+        Assert.True(emitted);
+        Assert.NotNull(code);
+        return code!;
+    }
+
+    /// <summary>Compile errors of the message source plus a hand-driven emitted text (the driver path always uses the live profile).</summary>
+    static ImmutableArray<Diagnostic> GetCompileErrors(string source, string generatedCode)
+    {
+        return CreateTpaCompilation(source)
+            .AddSyntaxTrees(CSharpSyntaxTree.ParseText(generatedCode))
+            .GetDiagnostics()
+            .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToImmutableArray();
     }
 
     [Fact]
@@ -1093,7 +1239,7 @@ public class GeneratorDiagnosticTests
         var typeMeta = new TypeMetadata(rootType, attributeReferences);
 
         bool emitted = MessageSerializeCodeEmitter.TryEmit(
-            typeMeta, attributeReferences, hasCollectionsMarshal: true, consumerAssembly: compilation.Assembly, out var code, out _);
+            typeMeta, attributeReferences, hasAsSpan: true, hasSetCount: true, consumerAssembly: compilation.Assembly, out var code, out _);
 
         Assert.True(emitted);
         Assert.NotNull(code);
@@ -1137,7 +1283,7 @@ public class GeneratorDiagnosticTests
         var typeMeta = new TypeMetadata(rootType, attributeReferences);
 
         bool emitted = MessageSerializeCodeEmitter.TryEmit(
-            typeMeta, attributeReferences, hasCollectionsMarshal: true, consumerAssembly: compilation.Assembly, out var code, out _);
+            typeMeta, attributeReferences, hasAsSpan: true, hasSetCount: true, consumerAssembly: compilation.Assembly, out var code, out _);
 
         Assert.True(emitted);
         Assert.NotNull(code);
@@ -1175,7 +1321,7 @@ public class GeneratorDiagnosticTests
         var typeMeta = new TypeMetadata(rootType, attributeReferences);
 
         bool emitted = MessageSerializeCodeEmitter.TryEmit(
-            typeMeta, attributeReferences, hasCollectionsMarshal, consumerAssembly: compilation.Assembly, out var code, out _);
+            typeMeta, attributeReferences, hasAsSpan: hasCollectionsMarshal, hasSetCount: hasCollectionsMarshal, consumerAssembly: compilation.Assembly, out var code, out _);
 
         Assert.True(emitted);
         Assert.NotNull(code);

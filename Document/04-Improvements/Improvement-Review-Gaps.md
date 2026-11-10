@@ -266,7 +266,7 @@ F2 (`:84-137` · `:170-186`), F3 (`MessageSerializer.cs:16-20` · `Deserialize.c
 | 조사 지점 | 결과 | 판정 |
 | --------- | ---- | ---- |
 | 다차원 배열(`int[,]`) 멤버 | `Member.cs:101-107`·`:158-164` — `arrayType.Rank != 1` → MSGPROT006. 테스트 `GeneratorDiagnosticTests:1428`도 존재 | 이미 커버 — 결함 아님 |
-| 재귀 배열(`int[][]`) | 랭크 1이라 재귀 지원 경로(F3 스펙 "요소 타입은 재귀적으로")로 정상 와이어 | 스펙 준수 — 결함 아님 |
+| 재귀 배열(`int[][]`) | 랭크 1이라 재귀 지원 경로(F3 스펙 "요소 타입은 재귀적으로")로 정상 와이어 | **정정(2026-11-10)**: 쓰기·`List<int[]>` 는 정상이었지만 판독 배열 생성식이 `new int[][__len]` 을 방출해 CS0178 로 컴파일 실패했다 — KI-49 로 해결 |
 | `Nullable<int>`·`DateTime` 등 메타데이터 타입 멤버 | 그래프 수집 제외(`SerializationGraph.IsSerializableObjectType` — out-of-source) → 이미터 폴백 `ReportUnsupported` → MSGPROT006 | 이미 커버 |
 | 위조 플래그 헤더의 생성 `Deserialize` 경로 | KI-5가 예상 4바이트(NonId 1바이트) 전체 비교로 거부 — 혼합 플래그도 불일치로 거부됨 | 이미 커버 (RG-01은 디스패치 경로만의 문제) |
 | `GenericDispatchKey` 비트 겹침 | `messageId << 24 | (classId & 0xFFFFFF)`— 56비트 내 무겹침 (`Deserialize.cs:23-25`) | 설계 정상 |

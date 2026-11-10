@@ -557,6 +557,32 @@ public partial class StructElementCollectionsMessage
     public Vec3Sample[]? Path { get; set; }
 }
 
+// ---------- Jagged arrays (element type recursion — Feature-Spec F3) ----------
+
+// A jagged member's element type is itself an array, so the read creates the outer array from the *innermost* type with the
+// length on the outermost rank (`new int[len][]`, never `new int[][len]` — CS0178). The write path and List<int[]> always
+// worked; only the read of an array-of-arrays was broken, and it broke the consumer build without a MSGPROT diagnostic.
+// Null (-1) and empty (0) inner arrays are different wire values and must stay distinguishable after a round trip.
+public struct JaggedCell
+{
+    public int X;
+    public int Y;
+}
+
+public class JaggedLine
+{
+    public string? Label { get; set; }
+}
+
+[Message(MessageKind.Standalone, 154)]
+public partial class JaggedArrayMessage
+{
+    public int[][]? Grid { get; set; }
+    public string[][]? Rows { get; set; }
+    public JaggedCell[][]? Shapes { get; set; }
+    public JaggedLine[][]? Lines { get; set; }
+}
+
 // Claim-rollback residue verification — the first attempt is rejected with someone else's MessageId; the retry must succeed with its own id.
 public class ManualRollbackMessage : MessageProtocol.Serialize.IHasIdMessageSerializable<ManualRollbackMessage>
 {

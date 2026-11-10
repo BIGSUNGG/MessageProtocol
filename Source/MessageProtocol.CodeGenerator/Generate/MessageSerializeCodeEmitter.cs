@@ -10,15 +10,21 @@ namespace MessageProtocol.CodeGenerator.Generate
     /// <summary>Generated-code emitter for a single message type.</summary>
     internal static partial class MessageSerializeCodeEmitter
     {
+        /// <summary>
+        /// Emits the generated half of one message type. The two CollectionsMarshal capabilities are separate parameters because
+        /// they arrive in different framework versions (`AsSpan` .NET 5+, `SetCount` .NET 8+) while the package ships a net6.0
+        /// asset — a consumer on net6.0/net7.0 has the type and AsSpan but not SetCount (Known-Issues KI-50).
+        /// </summary>
         public static bool TryEmit(
             TypeMetadata typeMeta,
             AttributeReferences attributeReferences,
-            bool hasCollectionsMarshal,
+            bool hasAsSpan,
+            bool hasSetCount,
             IAssemblySymbol consumerAssembly,
             out string? code,
             out ImmutableArray<UnsupportedMemberInfo> unsupportedMembers)
         {
-            var state = new EmitState(hasCollectionsMarshal);
+            var state = new EmitState(hasAsSpan, hasSetCount);
             var serializationGraph = SerializationGraph.Create(typeMeta, attributeReferences);
             var sb = new StringBuilder();
 

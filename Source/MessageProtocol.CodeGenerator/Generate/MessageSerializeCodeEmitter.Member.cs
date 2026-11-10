@@ -504,6 +504,9 @@ namespace MessageProtocol.CodeGenerator.Generate
 
                 var itemName = $"__item{uid}";
                 int minSize = GetMinimumElementWireSize(elementType, graph);
+                // A jagged element is itself an array, so the outer array is created from the *innermost* element type with the
+                // length on the outermost rank only (`int[][]` → `new int[len][]`); see GetArrayCreation (Known-Issues KI-49).
+                string arrayCreation = GetArrayCreation(elementTypeName, elementType, $"__len{uid}");
                 return $@"{indent}{{
 {indent}    int __len{uid} = reader.ReadInt32();
 {indent}    if (__len{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
@@ -514,7 +517,7 @@ namespace MessageProtocol.CodeGenerator.Generate
 {indent}    {{
 {indent}        if (__len{uid} < 0) throw new System.IO.InvalidDataException(""Collection length prefix is negative but not -1. The payload is corrupt."");
 {indent}        if ((long)__len{uid} * {minSize} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
-{indent}        var __arr{uid} = new {elementTypeName}[__len{uid}];
+{indent}        var __arr{uid} = {arrayCreation};
 {indent}        for (int __i{uid} = 0; __i{uid} < __len{uid}; __i{uid}++)
 {indent}        {{
 {indent}            {elementTypeName} {itemName} = default({elementTypeName});
@@ -526,15 +529,47 @@ namespace MessageProtocol.CodeGenerator.Generate
 ";
             }
 
+            /// <summary>
+            /// Array creation expression for the read of an `elementType[]` member. C# accepts a length only on the **outermost**
+            /// rank, so a jagged element must be built inner type first: `int[]` → `new int[len][]`, `int[][]` →
+            /// `new int[len][][]`, `Payload[]` → `new Payload[len][]`. Keeping the element type name as-is emitted
+            /// `new int[][len]` — CS0178 (wrong rank specifier) in the consumer build, with no MSGPROT diagnostic, while the
+            /// write path and `List&lt;int[]&gt;` already worked (Known-Issues KI-49). One-dimensional elements keep `new T[len]`,
+            /// so for every type that compiled before the emitted text is byte-identical.
+            /// </summary>
+            static string GetArrayCreation(string elementTypeName, ITypeSymbol elementType, string lengthExpression)
+            {
+                if (elementType is not IArrayTypeSymbol arrayElement)
+                {
+                    return $"new {elementTypeName}[{lengthExpression}]";
+                }
+
+                // Walk the element's own ranks: each level contributes one empty bracket group (`[]` for a jagged rank, `[,]`
+                // for a rectangular one) after the length, and the type that is left at the end is the array's element type.
+                string rankSuffix = string.Empty;
+                var current = arrayElement;
+                while (true)
+                {
+                    rankSuffix += "[" + new string(',', current.Rank - 1) + "]";
+                    if (current.ElementType is not IArrayTypeSymbol nextArrayElement)
+                    {
+                        return $"new {GetTypeDisplayName(current.ElementType)}[{lengthExpression}]{rankSuffix}";
+                    }
+
+                    current = nextArrayElement;
+                }
+            }
+
             // ------- List<T> / IList<T> -------
 
             /// <summary>
-            /// The CollectionsMarshal fast path is used only when the declared type is exactly List&lt;T&gt;
-            /// (IList&lt;T&gt; members take the indexer loop).
+            /// The `CollectionsMarshal.AsSpan` fast path is used only when the declared type is exactly List&lt;T&gt;
+            /// (IList&lt;T&gt; members take the indexer loop) **and** the consumer profile has AsSpan. The write side needs AsSpan
+            /// alone; SetCount is a read-side capability only (HasSetCount, .NET 8+).
             /// </summary>
-            static bool UseCollectionsMarshal(ITypeSymbol containerType, EmitState state)
+            static bool UseCollectionsMarshalAsSpan(ITypeSymbol containerType, EmitState state)
             {
-                return state.HasCollectionsMarshal
+                return state.HasAsSpan
                     && containerType is INamedTypeSymbol namedContainer
                     && namedContainer.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.List<T>";
             }
@@ -550,7 +585,7 @@ namespace MessageProtocol.CodeGenerator.Generate
                 string memberDisplayName)
             {
                 int uid = state.NextUniqueId();
-                bool useCollectionsMarshal = UseCollectionsMarshal(containerType, state);
+                bool useCollectionsMarshal = UseCollectionsMarshalAsSpan(containerType, state);
 
                 if (IsBulkCopyable(elementType))
                 {
@@ -645,7 +680,12 @@ namespace MessageProtocol.CodeGenerator.Generate
                 if (IsBulkCopyable(elementType))
                 {
                     int size = GetBulkElementSize(elementType);
-                    if (state.HasCollectionsMarshal)
+                    // SetCount is .NET 8+ while AsSpan (the write fast path) is .NET 5+, and the write/read halves are chosen
+                    // independently: on a net6.0/net7.0 consumer the write keeps the span copy while the read follows the indexer
+                    // Add loop below. Both visit the elements in the same order and the wire is little-endian on every supported
+                    // runtime — the same assumption the CollectionsMarshal-free profile (Unity/netstandard2.1) already relies on to
+                    // interoperate with the fast profile — so the frame stays byte-identical (Known-Issues KI-50).
+                    if (state.HasSetCount)
                     {
                         return $@"{indent}{{
 {indent}    int __c{uid} = reader.ReadInt32();

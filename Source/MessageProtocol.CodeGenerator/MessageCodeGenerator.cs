@@ -196,8 +196,14 @@ namespace MessageProtocol.CodeGenerator
                 return;
             }
 
-            bool hasCollectionsMarshal = compilation.GetTypeByMetadataName("System.Runtime.InteropServices.CollectionsMarshal") != null;
-            if (!MessageSerializeCodeEmitter.TryEmit(typeMeta, attributeReferences, hasCollectionsMarshal, compilation.Assembly, out string? serializeCode, out var unsupportedMembers))
+            // CollectionsMarshal capability split (Known-Issues KI-50): the type appeared in .NET 5 with AsSpan, but SetCount only
+            // in .NET 8, while Core ships a net6.0 asset. One type-existence check handed net6.0/net7.0 consumers a read path calling
+            // the absent SetCount — CS0117 in their build and no MSGPROT diagnostic. The two capabilities are now probed separately:
+            // the write fast path needs AsSpan only, the read fast path needs SetCount (otherwise the indexer Add loop).
+            var collectionsMarshalType = compilation.GetTypeByMetadataName("System.Runtime.InteropServices.CollectionsMarshal");
+            bool hasAsSpan = collectionsMarshalType != null;
+            bool hasSetCount = collectionsMarshalType?.GetMembers("SetCount").Length > 0;
+            if (!MessageSerializeCodeEmitter.TryEmit(typeMeta, attributeReferences, hasAsSpan, hasSetCount, compilation.Assembly, out string? serializeCode, out var unsupportedMembers))
             {
                 foreach (var unsupported in unsupportedMembers)
                 {

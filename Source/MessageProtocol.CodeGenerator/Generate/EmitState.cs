@@ -2,15 +2,16 @@ using Microsoft.CodeAnalysis;
 
 namespace MessageProtocol.CodeGenerator.Generate
 {
-    /// <summary>Emit progress state: CollectionsMarshal availability, unsupported-member collection, generated local-name numbering.</summary>
+    /// <summary>Emit progress state: CollectionsMarshal capabilities, unsupported-member collection, generated local-name numbering.</summary>
     internal sealed class EmitState
     {
         readonly HashSet<string> _reportedKeys = new();
         int _uniqueId;
 
-        public EmitState(bool hasCollectionsMarshal)
+        public EmitState(bool hasAsSpan, bool hasSetCount)
         {
-            HasCollectionsMarshal = hasCollectionsMarshal;
+            HasAsSpan = hasAsSpan;
+            HasSetCount = hasSetCount;
         }
 
         /// <summary>
@@ -23,7 +24,19 @@ namespace MessageProtocol.CodeGenerator.Generate
         /// </summary>
         public int NextUniqueId() => ++_uniqueId;
 
-        public bool HasCollectionsMarshal { get; }
+        /// <summary>
+        /// `CollectionsMarshal.AsSpan` is available (.NET 5+, i.e. every profile that has the CollectionsMarshal type at all).
+        /// Gates only the write fast path of `List&lt;T&gt;` members.
+        /// </summary>
+        public bool HasAsSpan { get; }
+
+        /// <summary>
+        /// `CollectionsMarshal.SetCount` is available — **.NET 8+ only**, three releases after AsSpan. The single type-existence
+        /// check used to gate both halves, so a net6.0/net7.0 consumer (Core ships a net6.0 asset) was handed a read path calling
+        /// the missing SetCount and its build failed with CS0117 while no MSGPROT diagnostic fired (Known-Issues KI-50).
+        /// Without it the read takes the indexer Add loop, which visits the same elements in the same order — the wire is unchanged.
+        /// </summary>
+        public bool HasSetCount { get; }
 
         public List<UnsupportedMemberInfo> UnsupportedMembers { get; } = new();
 
