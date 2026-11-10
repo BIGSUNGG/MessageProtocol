@@ -105,6 +105,117 @@ public class CollectionGuardTests
         }
     }
 
+    [Fact]
+    public void decimal_collection_count_exceeding_remaining_bytes_throws_before_allocation()
+    {
+        // KI-17 family: decimal is 16 wire bytes per element but is not bulk-copyable, so before the element lower bound
+        // the guard multiplied by 1 and a corrupt count allocated 16× the frame size before the element loop noticed.
+        byte[] arrayFrame = MessageSerializer.Serialize(new DecimalCollectionsMessage { Prices = new[] { 1m, 2m } });
+        int arrayOffset = FindPattern(arrayFrame, DecimalCountPattern);
+        AssertPrefixRejectedBeforeAllocation(
+            arrayFrame,
+            arrayOffset,
+            bytes => MessageSerializer.Deserialize<DecimalCollectionsMessage>(bytes));
+
+        // Same amplification on the List<T> indexer loop (the other non-bulk read path).
+        byte[] listFrame = MessageSerializer.Serialize(new DecimalCollectionsMessage { Amounts = new List<decimal> { 1m, 2m } });
+        int listOffset = FindPattern(listFrame, DecimalCountPattern);
+        AssertPrefixRejectedBeforeAllocation(
+            listFrame,
+            listOffset,
+            bytes => MessageSerializer.Deserialize<DecimalCollectionsMessage>(bytes));
+    }
+
+    [Fact]
+    public void string_collection_count_exceeding_remaining_bytes_throws_before_allocation()
+    {
+        // Each string element costs at least its 4-byte length prefix (the null encoding is that int32 with -1).
+        byte[] frame = MessageSerializer.Serialize(new AllTypesMessage { Tags = new[] { "a" } });
+        int offset = FindPattern(frame, new byte[] { 1, 0, 0, 0, 1, 0, 0, 0, (byte)'a' });
+
+        AssertPrefixRejectedBeforeAllocation(frame, offset, bytes => MessageSerializer.Deserialize<AllTypesMessage>(bytes));
+    }
+
+    [Fact]
+    public void struct_element_collection_count_exceeding_remaining_bytes_throws_before_allocation()
+    {
+        // Vec3Sample is 12 wire bytes (3 × float) per element and is not bulk-copyable either.
+        byte[] frame = MessageSerializer.Serialize(new StructElementCollectionsMessage
+        {
+            Path = new[]
+            {
+                new Vec3Sample { X = 1f, Y = 2f, Z = 3f },
+                new Vec3Sample { X = 4f, Y = 5f, Z = 6f },
+            },
+        });
+        // count (2) + the little-endian bytes of 1f, 2f, 3f
+        int offset = FindPattern(frame, new byte[] { 2, 0, 0, 0, 0, 0, 0x80, 0x3F, 0, 0, 0, 0x40, 0, 0, 0x40, 0x40 });
+
+        AssertPrefixRejectedBeforeAllocation(frame, offset, bytes => MessageSerializer.Deserialize<StructElementCollectionsMessage>(bytes));
+    }
+
+    [Fact]
+    public void well_formed_decimal_and_struct_collections_round_trip_after_guard_introduction()
+    {
+        // Reverse guard: the element lower bound must not reject legal frames — 2–3 elements, null, and empty all decode.
+        var decimals = new DecimalCollectionsMessage
+        {
+            Prices = new[] { 1.5m, -2.25m, 0m },
+            Amounts = new List<decimal>(),
+        };
+
+        var decimalRoundTrip = MessageSerializer.Deserialize<DecimalCollectionsMessage>(MessageSerializer.Serialize(decimals));
+
+        Assert.Equal(decimals.Prices, decimalRoundTrip.Prices);
+        Assert.Empty(decimalRoundTrip.Amounts!);
+
+        var nulled = MessageSerializer.Deserialize<DecimalCollectionsMessage>(
+            MessageSerializer.Serialize(new DecimalCollectionsMessage { Prices = null, Amounts = null }));
+
+        Assert.Null(nulled.Prices);
+        Assert.Null(nulled.Amounts);
+
+        var empty = MessageSerializer.Deserialize<DecimalCollectionsMessage>(
+            MessageSerializer.Serialize(new DecimalCollectionsMessage { Prices = Array.Empty<decimal>(), Amounts = null }));
+
+        Assert.Empty(empty.Prices!);
+
+        var structs = new StructElementCollectionsMessage
+        {
+            Path = new[]
+            {
+                new Vec3Sample { X = 1f, Y = -2f, Z = 3.5f },
+                new Vec3Sample { X = -4f, Y = 5f, Z = 6f },
+                new Vec3Sample { X = 7f, Y = 8f, Z = -9.25f },
+            },
+        };
+
+        var structRoundTrip = MessageSerializer.Deserialize<StructElementCollectionsMessage>(MessageSerializer.Serialize(structs));
+
+        Assert.Equal(structs.Path, structRoundTrip.Path);
+    }
+
+    /// <summary>count (2) + the little-endian GetBits bytes of the decimal 1m and 2m (lo, mid, hi, flags).</summary>
+    static readonly byte[] DecimalCountPattern = { 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+
+    /// <summary>
+    /// Rewrites the length prefix at <paramref name="prefixOffset"/> to exactly the bytes left after it, then asserts the
+    /// *guard* rejected the frame. Equality (not +1) is deliberate: the previous <c>count &gt; Remaining</c> guard accepted
+    /// exactly this prefix and only failed later inside the element loop, so the message assertion pins the pre-allocation
+    /// rejection instead of an eventual end-of-buffer read.
+    /// </summary>
+    static void AssertPrefixRejectedBeforeAllocation(byte[] frame, int prefixOffset, Action<byte[]> deserialize)
+    {
+        var patched = (byte[])frame.Clone();
+        int remainingAfterPrefix = patched.Length - (prefixOffset + 4);
+        Assert.True(remainingAfterPrefix > 0, "The fixture must leave bytes after the patched prefix.");
+        BinaryPrimitives.WriteInt32LittleEndian(patched.AsSpan(prefixOffset), remainingAfterPrefix);
+
+        var exception = Assert.Throws<EndOfStreamException>(() => deserialize(patched));
+
+        Assert.Contains("Collection length prefix exceeds the remaining buffer", exception.Message);
+    }
+
     /// <summary>The four collection wire shapes of <see cref="AllTypesMessage"/> — pattern, payload size, and reader for the field.</summary>
     static (string Name, byte[] Frame, byte[] Pattern, int PayloadLength, Func<AllTypesMessage, object?> Read)[] CollectionShapes()
     {

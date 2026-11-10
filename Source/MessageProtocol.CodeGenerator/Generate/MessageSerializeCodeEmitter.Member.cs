@@ -503,6 +503,7 @@ namespace MessageProtocol.CodeGenerator.Generate
                 }
 
                 var itemName = $"__item{uid}";
+                int minSize = GetMinimumElementWireSize(elementType, graph);
                 return $@"{indent}{{
 {indent}    int __len{uid} = reader.ReadInt32();
 {indent}    if (__len{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
@@ -512,7 +513,7 @@ namespace MessageProtocol.CodeGenerator.Generate
 {indent}    else
 {indent}    {{
 {indent}        if (__len{uid} < 0) throw new System.IO.InvalidDataException(""Collection length prefix is negative but not -1. The payload is corrupt."");
-{indent}        if (__len{uid} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
+{indent}        if ((long)__len{uid} * {minSize} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
 {indent}        var __arr{uid} = new {elementTypeName}[__len{uid}];
 {indent}        for (int __i{uid} = 0; __i{uid} < __len{uid}; __i{uid}++)
 {indent}        {{
@@ -692,6 +693,7 @@ namespace MessageProtocol.CodeGenerator.Generate
                 }
 
                 var itemName = $"__item{uid}";
+                int minSize = GetMinimumElementWireSize(elementType, graph);
                 return $@"{indent}{{
 {indent}    int __c{uid} = reader.ReadInt32();
 {indent}    if (__c{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
@@ -701,7 +703,7 @@ namespace MessageProtocol.CodeGenerator.Generate
 {indent}    else
 {indent}    {{
 {indent}        if (__c{uid} < 0) throw new System.IO.InvalidDataException(""Collection length prefix is negative but not -1. The payload is corrupt."");
-{indent}        if (__c{uid} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
+{indent}        if ((long)__c{uid} * {minSize} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
 {indent}        var __list{uid} = new System.Collections.Generic.List<{elementTypeName}>(__c{uid});
 {indent}        for (int __i{uid} = 0; __i{uid} < __c{uid}; __i{uid}++)
 {indent}        {{
@@ -851,6 +853,75 @@ namespace MessageProtocol.CodeGenerator.Generate
                 }
 
                 return PrimitiveWireTable.TryGetValue(typeSymbol.SpecialType, out var info) ? info.BulkSize : -1;
+            }
+
+            /// <summary>
+            /// Lower bound of wire bytes one element occupies; the variable-size read paths multiply the length prefix by
+            /// this before allocating (KI-17 family — decimal is 16 bytes but not bulk-copyable). MUST be a true lower
+            /// bound: over-estimating would reject legal frames, so an unknown type reports 1.
+            /// </summary>
+            static int GetMinimumElementWireSize(
+                ITypeSymbol typeSymbol,
+                SerializationGraph graph,
+                System.Collections.Generic.HashSet<ITypeSymbol>? inProgress = null)
+            {
+                // 1) An enum occupies exactly its underlying primitive.
+                if (typeSymbol.TypeKind == TypeKind.Enum && typeSymbol is INamedTypeSymbol enumType && enumType.EnumUnderlyingType != null)
+                {
+                    return GetMinimumElementWireSize(enumType.EnumUnderlyingType, graph, inProgress);
+                }
+
+                // 2) Fixed-size primitives, including boolean (1) and decimal (16) — they lack bulk copy only because they
+                //    are not memory-block copyable, not because they are variable length.
+                if (PrimitiveWireTable.TryGetValue(typeSymbol.SpecialType, out var primitive) && primitive.FixedSize > 0)
+                {
+                    return primitive.FixedSize;
+                }
+
+                // 3) A string is an int32 length prefix plus UTF-8 bytes; the null encoding is the same int32 with -1.
+                if (typeSymbol.SpecialType == SpecialType.System_String)
+                {
+                    return 4;
+                }
+
+                // 4) A nested collection costs its int32 length prefix; an empty or null collection is only the prefix.
+                if (SerializationGraph.TryGetCollectionElementType(typeSymbol, out _))
+                {
+                    return 4;
+                }
+
+                // 5) In-graph payloads.
+                if (graph.TryGetSerializableObjectType(typeSymbol, out var model))
+                {
+                    // Reference-type elements always start with a 1-byte reference tag (Null / NewObject / BackReference).
+                    if (model.IsReferenceType)
+                    {
+                        return 1;
+                    }
+
+                    inProgress ??= new System.Collections.Generic.HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+                    if (!inProgress.Add(typeSymbol))
+                    {
+                        // A struct that reaches itself (through a collection of itself) contributes no finite lower bound
+                        // for the recursive arm — dropping it keeps the total a true lower bound.
+                        return 0;
+                    }
+
+                    int sum = 0;
+                    foreach (var member in TypeMetadata.GetWireMembers(model.Metadata))
+                    {
+                        sum += GetMinimumElementWireSize(member.Type, graph, inProgress);
+                    }
+
+                    inProgress.Remove(typeSymbol);
+
+                    // A struct with no wire bytes would turn the guard into a no-op; clamp at 1 so it still bounds the
+                    // allocation (an element always occupies at least one array slot).
+                    return System.Math.Max(1, sum);
+                }
+
+                // 6) Anything else: assume the smallest possible footprint instead of rejecting legal frames.
+                return 1;
             }
         }
     }

@@ -532,6 +532,31 @@ public class ManualRaceMessage : MessageProtocol.Serialize.IHasIdMessageSerializ
     }
 }
 
+// ---------- Allocation guard element lower bounds (KI-17 family) ----------
+
+// decimal is 16 wire bytes per element but is not bulk-copyable, so the count prefix used to be compared against the
+// remaining bytes 1:1 — a corrupt frame made the reader allocate 16× the frame size before the element loop noticed.
+[Message(MessageKind.Standalone, 152)]
+public partial class DecimalCollectionsMessage
+{
+    public decimal[]? Prices { get; set; }
+    public List<decimal>? Amounts { get; set; }
+}
+
+// Fixed-size struct elements (3 × float = 12 wire bytes each) — the other non-bulk-copyable shape the guard must size.
+public struct Vec3Sample
+{
+    public float X;
+    public float Y;
+    public float Z;
+}
+
+[Message(MessageKind.Standalone, 153)]
+public partial class StructElementCollectionsMessage
+{
+    public Vec3Sample[]? Path { get; set; }
+}
+
 // Claim-rollback residue verification — the first attempt is rejected with someone else's MessageId; the retry must succeed with its own id.
 public class ManualRollbackMessage : MessageProtocol.Serialize.IHasIdMessageSerializable<ManualRollbackMessage>
 {
