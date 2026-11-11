@@ -2350,4 +2350,25 @@ public class GeneratorDiagnosticTests
         Assert.Equal(42, roundTrip.@event);
         Assert.Equal("payload", roundTrip.@class);
     }
+    [Theory]
+    [InlineData("public static partial class Host")]
+    [InlineData("public partial record struct Host")]
+    [InlineData("internal readonly partial struct Host")]
+    public void message_inside_an_unusual_host_shape_still_compiles(string hostDeclaration)
+    {
+        // The generated wrapper re-declares the containing type as `partial class|struct Name` and deliberately omits
+        // modifiers: C# lets one part carry `static`/`readonly` and the others omit them, so re-emitting them is not
+        // required. This pins that assumption — if a future refactor starts emitting conflicting modifiers, the
+        // consumer's build breaks inside code they cannot edit.
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + hostDeclaration + """
+            {
+                [Message(MessageKind.Standalone, 871)]
+                public partial class Ping { public int V { get; set; } }
+            }
+            """ + Footer);
+
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Contains("__WritePayload_", generated);
+        Assert.True(compileErrors.Length == 0, string.Join(Environment.NewLine, compileErrors.Select(d => d.ToString())));
+    }
 }

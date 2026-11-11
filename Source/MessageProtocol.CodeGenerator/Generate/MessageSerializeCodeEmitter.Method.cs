@@ -184,6 +184,10 @@ namespace MessageProtocol.CodeGenerator.Generate
                 sb.AppendLine($@"{indent}public {staticHidingModifier}static {typeMeta.DeclarationName} Deserialize(byte[] data)");
                 sb.AppendLine($@"{indent}{{");
                 sb.AppendLine($@"{indent}    if (data is null) throw new ArgumentNullException(nameof(data));");
+                // Same entry contract as MessageSerializer.Deserialize<T>(byte[]): empty input is an argument error,
+                // not a truncated-frame error. Without this the direct generated entry threw EndOfStreamException and
+                // a server's exception classifier would mistake a caller bug for a bad peer frame.
+                sb.AppendLine($@"{indent}    if (data.Length == 0) throw new ArgumentException(""Message data is empty."", nameof(data));");
                 sb.AppendLine($@"{indent}    var __reader = new MessageBufferReader(data);");
                 sb.AppendLine($@"{indent}    return Deserialize(ref __reader);");
                 sb.AppendLine($@"{indent}}}");
