@@ -93,11 +93,11 @@ tags: [review, hardening, commercial-readiness]
 
 | 게이트 | 결과 |
 | --- | --- |
-| `dotnet build MessageProtocol.sln -c Release -t:Rebuild` | 오류 0, 경고 8(기존 종류 — CS8619 6 + 2, 테스트 프로젝트 한정) |
-| `dotnet test MessageProtocol.sln -c Release` | net8.0 370/370, net9.0 370/370 (기준선 332) |
+| `dotnet clean` → `dotnet build MessageProtocol.sln -c Release` (단발, 재시도 0) | 오류 0, 경고 8(기존 종류: CS8619·xUnit1040·xUnit1031 — 테스트 프로젝트 한정) |
+| `dotnet test MessageProtocol.sln -c Release` | net8.0 379/379, net9.0 379/379, 실패 0 (기준선 332) |
 | `dotnet run --project Sandbox/MessageProtocol.Sandbox -c Release` | 종료 코드 0 (ALL SCENARIOS PASSED) |
 | 버전 | `Source/Directory.Build.props` = 3.2.1 유지 |
-| 게이트 영수증 | `artifacts/gates/run.log` — 위 명령 5종의 원문 출력을 리비전과 함께 보관 |
+| 게이트 영수증 | `artifacts/gates/run-1c8f489.log` — 위 명령의 원문 출력(명령 에코·exit 코드·재시도 0). `dotnet build -t:Rebuild` 는 **게이트가 아니다**(MSBuild 병렬 Clean 경쟁으로 4회 중 2회 `CS0006` — KI-55) |
 | Legacy/ | 변경 0 |
 | 의존성 | csproj·props PackageReference 추가·제거 0 |
 | 와이어 기대값 | 기존 테스트의 와이어 바이트 기대값 변경 0 |

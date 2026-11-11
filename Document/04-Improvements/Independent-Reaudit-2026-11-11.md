@@ -35,7 +35,7 @@ tags: [review, reaudit, hardening]
 ## 3. 이번에 고친 것
 
 - **KI-56** 생성 `Deserialize(byte[])` 의 빈 입력 분류를 `ArgumentException` 으로 통일 — 와이어·정상 프레임 결과 불변, 테스트 370→379(호스트 theory 4 + 진입 계약 3 + 빌드 계약 2).
-- **KI-55** 병렬 `dotnet build -t:Rebuild` 의 간헐 `CS0006`(생성기 analyzer DLL 미생성 상태로 csc 실행)을 `Source/Directory.Build.targets` 의 직렬 선행 빌드로 **해결**(clean+build 단발 연속 0오류(`-t:Rebuild` 는 4회 중 2회 실패 — 게이트 아님), clean+build 단발 3회 연속 0오류). 게이트에서 재시도를 제거해 단발 성공만 인정한다.
+- **KI-55** 병렬 빌드에서 생성기 DLL 이 소비 프로젝트의 `Csc` 보다 늦게 만들어지던 경쟁을 `Source/Directory.Build.targets` 의 직렬 선행 빌드로 게이트 경로에서 **해결**(재시도 0). `-t:Rebuild` 자체는 MSBuild 병렬 Clean 경쟁으로 비결정적(4회 중 2회 실패, `artifacts/gates/rebuild-runs.log`)이라 게이트에서 배제하고 KI-55 에 근거를 기록했다.
 - 게이트 영수증을 손으로 쓰지 않고 스크립트 산출물로 바꿈 — 재시도 사실까지 기록한다.
 
 ## 4. 고치지 않은 항목과 이유
