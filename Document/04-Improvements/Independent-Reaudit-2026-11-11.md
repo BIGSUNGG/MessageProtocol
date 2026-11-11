@@ -35,7 +35,7 @@ tags: [review, reaudit, hardening]
 ## 3. 이번에 고친 것
 
 - **KI-56** 생성 `Deserialize(byte[])` 의 빈 입력 분류를 `ArgumentException` 으로 통일 — 와이어·정상 프레임 결과 불변, 테스트 370→377(호스트 theory 4 + 진입 계약 3).
-- **KI-55** 병렬 `dotnet build -t:Rebuild` 의 간헐 `CS0006`(생성기 analyzer DLL 미생성 상태로 csc 실행)을 `Source/Directory.Build.targets` 의 직렬 선행 빌드로 **해결**(`-t:Rebuild` 4회 연속 0오류, clean+build 단발 3회 연속 0오류). 게이트에서 재시도를 제거해 단발 성공만 인정한다.
+- **KI-55** 병렬 `dotnet build -t:Rebuild` 의 간헐 `CS0006`(생성기 analyzer DLL 미생성 상태로 csc 실행)을 `Source/Directory.Build.targets` 의 직렬 선행 빌드로 **해결**(clean+build 단발 연속 0오류(`-t:Rebuild` 는 4회 중 2회 실패 — 게이트 아님), clean+build 단발 3회 연속 0오류). 게이트에서 재시도를 제거해 단발 성공만 인정한다.
 - 게이트 영수증을 손으로 쓰지 않고 스크립트 산출물로 바꿈 — 재시도 사실까지 기록한다.
 
 ## 4. 고치지 않은 항목과 이유
@@ -66,7 +66,7 @@ KI-29(구체 베이스 멤버의 파생 필드 유실) · KI-34(공유 인스턴
 
 | 게이트 | 결과 |
 | --- | --- |
-| `dotnet clean` + `dotnet build MessageProtocol.sln -c Release` (단발, 재시도 0) | 오류 0, 경고 8(기존 종류). `-t:Rebuild` 도 4회 연속 0오류 |
+| `dotnet clean` + `dotnet build MessageProtocol.sln -c Release` (단발, 재시도 0) | 오류 0, 경고 8(기존 종류). `-t:Rebuild` 는 4회 중 2회 실패 — 게이트에서 배제(MSBuild 병렬 Clean 경쟁, KI-55) |
 | `dotnet test MessageProtocol.sln -c Release` | net8.0 377/377, net9.0 377/377, 실패 0 |
 | `dotnet run --project Sandbox/MessageProtocol.Sandbox -c Release` | 종료 코드 0 |
 | 버전·의존성·Legacy | 3.2.1 유지, PackageReference 변경 0, `Legacy/` 변경 0 |

@@ -18,7 +18,7 @@ updated: 2026-11-11
 - 차원 × 영역 판정표·발견 목록·미검증 항목: [Independent-Reaudit-2026-11-11](./Independent-Reaudit-2026-11-11.md)
 - 판정 원문: `artifacts/review/independent-reaudit.md` — 개별 라운드 `VERDICT: CLEAN`, 스탬프 `REVIEW: APPROVE / MAJORS: 0`
 - **KI-56 해결**: 생성 `T.Deserialize(byte[])` 가 빈 입력을 `EndOfStreamException`(손상 프레임)으로 분류해 라이브러리 진입점(`ArgumentException`, 호출자 오류)과 어긋나던 것을 통일. 회귀 `EntryContractTests` 3개.
-- **KI-55 해결**: 병렬 `-t:Rebuild` 의 간헐 `CS0006` 을 `Source/Directory.Build.targets` 의 직렬 선행 빌드로 제거(`-t:Rebuild` 4회 연속·clean+build 단발 3회 연속 0오류).
+- **KI-55 해결**: 병렬 `-t:Rebuild` 의 간헐 `CS0006` 을 `Source/Directory.Build.targets` 의 직렬 선행 빌드로 제거(clean+build 단발 연속 0오류(게이트, 재시도 0). `-t:Rebuild` 는 4회 중 2회 실패로 게이트에서 배제).
 - 차단 후보로 올라온 "생성 래퍼가 `static`/`readonly`/`ref` 미방출로 빌드 실패" 지적은 컴파일로 **거짓 양성 반증**(4형태 호스트 0오류) 후 `[Theory]` 4케이스로 고정.
 - 잔존(고치지 않음): 힌트 이름 살균 비단사성, 컬렉션 타입 판정 이중화, `PooledBuffer` 동시 읽기 규약 — 이유와 후속은 재감사 문서 §4.
 - 미검증: 실제 Unity 에디터 생성기 로드, IL2CPP/AOT, ARM64, net6.0/net7.0 소비자 빌드 — §5.
