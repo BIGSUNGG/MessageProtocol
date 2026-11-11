@@ -10,19 +10,31 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MessageProtocol.CodeGenerator", "Source\MessageProtocol.CodeGenerator\MessageProtocol.CodeGenerator.csproj", "{A0A84335-E133-4F70-B627-82D49E36FA92}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MessageProtocol", "Source\MessageProtocol\MessageProtocol.csproj", "{24D7209A-BD83-4E94-9E8A-AF0D2AC69CC0}"
-EndProject
+	ProjectSection(ProjectDependencies) = postProject
+		{A0A84335-E133-4F70-B627-82D49E36FA92} = {A0A84335-E133-4F70-B627-82D49E36FA92}
+	EndProjectSection
+	EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Test", "Test", "{0C88DD14-F956-CE84-757C-A364CCF449FC}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MessageProtocol.Tests", "Test\MessageProtocol.Tests\MessageProtocol.Tests.csproj", "{70229FEB-5F22-45AA-8890-FB2F9B00CC0E}"
-EndProject
+	ProjectSection(ProjectDependencies) = postProject
+		{A0A84335-E133-4F70-B627-82D49E36FA92} = {A0A84335-E133-4F70-B627-82D49E36FA92}
+	EndProjectSection
+	EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MessageProtocol.Benchmarks", "Test\MessageProtocol.Benchmarks\MessageProtocol.Benchmarks.csproj", "{6A43524A-FAEE-489D-9A9D-B58150CE0C32}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Sandbox", "Sandbox", "{3D40F055-384E-DE04-BB81-B7972E166B19}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MessageProtocol.Sandbox", "Sandbox\MessageProtocol.Sandbox\MessageProtocol.Sandbox.csproj", "{05911911-1CD2-4129-9D5A-0C04F63C1EBB}"
-EndProject
+	ProjectSection(ProjectDependencies) = postProject
+		{A0A84335-E133-4F70-B627-82D49E36FA92} = {A0A84335-E133-4F70-B627-82D49E36FA92}
+	EndProjectSection
+	EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MessageProtocol.NetStandardFixtures", "Test\MessageProtocol.NetStandardFixtures\MessageProtocol.NetStandardFixtures.csproj", "{E3187C83-D13A-4EA5-8A71-588ED52DC770}"
-EndProject
+	ProjectSection(ProjectDependencies) = postProject
+		{A0A84335-E133-4F70-B627-82D49E36FA92} = {A0A84335-E133-4F70-B627-82D49E36FA92}
+	EndProjectSection
+	EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
