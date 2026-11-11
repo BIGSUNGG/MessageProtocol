@@ -910,8 +910,8 @@ namespace MessageProtocol.CodeGenerator.Generate
             {
                 memo ??= new System.Collections.Generic.Dictionary<ITypeSymbol, int>(SymbolEqualityComparer.Default);
 
-                // Memoized: the helper is called once per variable-size collection member, and a shared struct appears in
-                // many of them — without the cache a diamond-shaped graph re-walks the same subtree per member.
+                // Memoized for the duration of one member's subtree: a diamond-shaped struct graph would otherwise re-walk
+                // the same nodes once per branch. (The dictionary is per top-level call, not per compilation.)
                 if (memo.TryGetValue(typeSymbol, out int cached))
                 {
                     return cached;

@@ -75,9 +75,10 @@ namespace MessageProtocol.CodeGenerator.Metadata
 
                 string name = member.Name;
 
-                // Only the four emitted helper prefixes are reserved. The per-type suffix differs per graph, so a member
-                // that matches a prefix but not an emitted helper of this type cannot collide — rejecting it would be a
-                // false positive that breaks previously compiling user code.
+                // The four emitted helper *prefixes* are reserved as a namespace (not matched against the exact helper
+                // names of this graph): the per-type suffix depends on the reachable types, so an exact comparison would
+                // either miss real collisions or require replicating the graph. A plain `__` name is not reserved, which
+                // keeps user members such as `__version` compiling.
                 if (StartsWithHelperPrefix(name))
                 {
                     collidingMember = member;
@@ -157,7 +158,10 @@ namespace MessageProtocol.CodeGenerator.Metadata
 
             if (parameters.Length == 1)
             {
-                return SymbolEqualityComparer.Default.Equals(parameters[0].Type, messageType);
+                // The generated overload takes the message by value, and C# only rejects overloads that differ solely in
+                // ref-kind, so `Serialize(ref T message)` / `Serialize(in T message)` are legal overloads, not collisions.
+                return parameters[0].RefKind == RefKind.None
+                    && SymbolEqualityComparer.Default.Equals(parameters[0].Type, messageType);
             }
 
             return parameters.Length == 2
@@ -180,7 +184,12 @@ namespace MessageProtocol.CodeGenerator.Metadata
                 return false;
             }
 
-            if (parameters[0].RefKind == RefKind.Ref
+            // The generated overload is `Deserialize(ref MessageBufferReader)`. `ref`, `in` and `out` cannot be overloaded
+            // against one another (CS0663), so every by-ref kind collides there — a single `RefKind.Ref` test would let
+            // `Deserialize(in MessageBufferReader)` through to a compile error inside generated code.
+            if ((parameters[0].RefKind == RefKind.Ref
+                 || parameters[0].RefKind == RefKind.In
+                 || parameters[0].RefKind == RefKind.Out)
                 && IsNamedType(parameters[0].Type, MetadataNames.MessageBufferReader))
             {
                 return true;
