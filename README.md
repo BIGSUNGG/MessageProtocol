@@ -119,7 +119,7 @@ public partial class ShapeRoot { public string? Name { get; set; } }
 public partial class Circle : ShapeRoot { public double Radius { get; set; } }
 ```
 
-Generic messages close over specific constructions with a single attribute; declared constructions are auto-registered on module load for both sides:
+Generic messages close over specific constructions with a single attribute; declared constructions are auto-registered at first use (the generated module initializer runs before first use, not at assembly load) for both sides:
 
 ```csharp
 [Message(40)]
@@ -248,7 +248,7 @@ Manual message implementation is supported: expose the same contract shape (`IMe
 
 **`SerializePooled` returns a pooled buffer you must dispose.** The returned `PooledBuffer` owns a rented buffer — call `Dispose` after use (the buffer goes back to the pool). `Dispose` is idempotent and safe on any struct copy: copies share one ownership holder, so no matter which copy disposes, the pool return happens exactly once.
 
-**Deserialization rejects untrusted input at the entry point — by design.** Foreign-type bytes, forged headers, a generic frame whose construction ClassId does not match the requested construction (same declaration MessageId, other `[GenericMessage]` declaration), out-of-range reference tags, invalid UTF-8, negative string-length prefixes (other than the `-1` null marker), oversized collection length prefixes, and boolean bytes other than 0/1, and invalid `decimal` flags all throw (`InvalidDataException` or similar) instead of quietly reinterpreting data. Nested object depth is capped per buffer — default **64** on both read and write; exceeding it throws `InvalidDataException` on read / `InvalidOperationException` on write. This guard prevents unrecoverable stack overflows from hostile or accidental deep/cyclic graphs. For legitimately deep graphs, raise the cap on **both sides**:
+**Deserialization rejects untrusted input at the entry point — by design.** Foreign-type bytes, forged headers, a generic frame whose construction ClassId does not match the requested construction (same declaration MessageId, other `[GenericMessage]` declaration), out-of-range reference tags, invalid UTF-8, negative string-length prefixes (other than the `-1` null marker), oversized collection length prefixes, boolean bytes other than 0/1, and invalid `decimal` flags all throw (`InvalidDataException` or similar) instead of quietly reinterpreting data. Nested object depth is capped per buffer — default **64** on both read and write; exceeding it throws `InvalidDataException` on read / `InvalidOperationException` on write. This guard prevents unrecoverable stack overflows from hostile or accidental deep/cyclic graphs. For legitimately deep graphs, raise the cap on **both sides**:
 
 ```csharp
 var reader = new MessageBufferReader(buffer, maxNestingDepth);

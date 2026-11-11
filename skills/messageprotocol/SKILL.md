@@ -54,7 +54,7 @@ using (var pooled = MessageSerializer.SerializePooled(msg))         // pooled ho
 } // Dispose returns the buffer to the ArrayPool
 ```
 
-Generated message types **register themselves** on module load via a generated `[ModuleInitializer]` — no manual registration is needed. `[Message]` with no arguments infers the message kind from the hierarchy and derives the ID from the type's full-name hash.
+Generated message types **register themselves** at first use via a generated `[ModuleInitializer]` — no manual registration is needed. `[Message]` with no arguments infers the message kind from the hierarchy and derives the ID from the type's full-name hash.
 
 ## Declaring Messages
 
@@ -102,7 +102,7 @@ public partial class Envelope<T>
 ```
 
 - `ClassId` is required, range `1 .. 2^24-1`, written as 3 bytes after the header MessageId (7-byte header total).
-- Declared constructions auto-register under their `(MessageId, ClassId)` key at module load, so object dispatch works on both sides.
+- Declared constructions auto-register under their `(MessageId, ClassId)` key at first use, so object dispatch works on both sides.
 - Serializing an **undeclared** construction throws at runtime.
 - Duplicate `(MessageId, ClassId)` keys across declarations are a compile error (MSGPROT015).
 

@@ -4,7 +4,7 @@
     <PackageId>MessageProtocol</PackageId>
     <Description>Compile-time binary message serialization for .NET — built for game servers, networking, and other allocation-sensitive applications.
 
-Declare partial message classes with [Message]; the included Roslyn source generator emits Serialize/Deserialize code, and message types self-register from a generated module initializer (which the CLR runs at first use, not at assembly load). No reflection on the hot path, no runtime codegen, no manual registration. Supports message inheritance families (Parent/Child), hash-derived or manual message IDs, a compact little-endian wire format, and pooled-buffer send paths.
+Declare partial message classes with [Message]; the included Roslyn source generator emits Serialize/Deserialize code, and message types self-register from a generated module initializer (which the CLR runs at first use, not at assembly load). No reflection on the hot path, no runtime codegen, and no manual registration in ordinary apps (a receive-only process calls MessageSerializer.RegisterAssembly once at startup). Supports message inheritance families (Parent/Child), hash-derived or manual message IDs, a compact little-endian wire format, and pooled-buffer send paths.
 
 Targets netstandard2.1 (Unity-compatible) and net6.0+. This single package installs everything: MessageProtocol.Core (runtime) and MessageProtocol.CodeGenerator (source generator) come in as dependencies.</Description>
     <PackageTags>serialization;binary;source-generator;unity;game;networking;messages</PackageTags>

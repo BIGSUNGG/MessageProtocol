@@ -94,6 +94,11 @@ public class ReceiveSideRegistrationTests
         // the first client frame failing. This is why the API exists instead of "just load the assembly".
         var protocol = Assembly.Load(assemblyImage);
 
+        // Pin the premise with an assertion, not just prose: loading alone must still be unregistered, otherwise the
+        // recovery call below would pass even if nothing were actually wired.
+        var stillUnregistered = Assert.Throws<KeyNotFoundException>(() => MessageSerializer.Deserialize(frame));
+        Assert.Contains("RegisterAssembly", stillUnregistered.Message);
+
         MessageSerializer.RegisterAssembly(protocol);
 
         var decoded = MessageSerializer.Deserialize(frame);

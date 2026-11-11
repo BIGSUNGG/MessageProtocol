@@ -273,7 +273,7 @@ namespace MessageProtocol.Serialize
         /// shape the lazy module-initializer path produces (Known-Issues KI-27). Inspect the inner exception for the real cause.
         /// </para>
         /// </remarks>
-        /// <param name="assembly">Assembly whose module initializer should run - typically the generated protocol assembly.
+        /// <param name="assembly">Assembly whose module initializer should run - typically any assembly that declares messages or [GenericMessage] constructions.
         /// Pass only assemblies you trust: this runs their module constructor, i.e. their initialization code.</param>
         /// <exception cref="ArgumentNullException"><paramref name="assembly"/> is <see langword="null"/>.</exception>
         /// <exception cref="TypeInitializationException">
