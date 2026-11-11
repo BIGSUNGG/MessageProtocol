@@ -6,13 +6,13 @@
 
 - **KI-53 해결** — 제네릭 판독이 ClassId 3바이트를 검증 없이 버려, 직접 제네릭 진입·그래프 밖 위임에서 같은 선언의 **다른 구성** 프레임이 조용히 재해석되던 KI-5 계열 사각지대. 등록된 ClassId 와 비교해 불일치는 `InvalidDataException`, 미등록(0)은 종전 수락 경로 유지 — 정상 프레임·와이어 불변.
 - **KI-54 해결** — 수신 측 object 디스패치에 회복 경로가 없어, 프로토콜 DLL 을 분리하고 그 멤버를 한 번도 실행하지 않은 서버에서 **첫 클라이언트 프레임이 `KeyNotFoundException`** 으로 실패하던 문제. 하위 호환 공개 API **`MessageSerializer.RegisterAssembly(Assembly)`** 추가(`RunModuleConstructor`, 멱등) + 미등록 예외 메시지에 헤더 분해·`RegisterAssembly` 안내(예외 타입 불변). README·Public-API·SKILL 의 "module load" 서술 정정.
-- 회귀 테스트 8개(GenericClassIdValidationTests 4 · ReceiveSideRegistrationTests 4 — 모듈 이니셜라이저 예외 래핑 실측 포함). 이빨 확인: ClassId 검사 무력화 시 4개 중 2개 실패. 테스트 361→369.
+- 회귀 테스트 8개(GenericClassIdValidationTests 4 · ReceiveSideRegistrationTests 4 — 모듈 이니셜라이저 예외 래핑 실측 포함). 이빨 확인: ClassId 검사 무력화 시 4개 중 2개 실패. 테스트 362→370.
 
 ## 2026-11-10 (5) (상용 서버 하드닝 — KI-51·52: 진단 신설 MSGPROT019·020)
 
 - **KI-51 해결** — `private`/`protected` 중첩 메시지의 생성 `[ModuleInitializer]` 가 CS8814 로 컴파일 실패하던 형태를 새 진단 **MSGPROT019**(Error)로 거부. `CanUseModuleInitializer` 가 모듈 수준 접근성(internal 이상)을 확인하며, 제네릭 체인은 ADR-0003 대로 캐리어 경로 유지. 캐리어 게이트도 함께 갱신해 거부 선언이 CS0311 을 방출하지 않게 했다.
 - **KI-52 해결** — ① 사용자 멤버 이름이 생성 멤버(`MessageId`·`Initialize`·`Serialize`·`Deserialize`·`__*`)와 충돌 → 새 진단 **MSGPROT020**(Error, 메서드는 시그니처 일치 시에만). ② `ref struct` 메시지 → 기존 `MSGPROT010` 사유 추가. ③ 키워드 멤버명(`@event`) → verbatim `@` 로 방출.
-- `AnalyzerReleases.Unshipped.md` 에 MSGPROT019·020 등록. README·SKILL·Public-API 동기화(Skills-Sync 규칙 — 진단은 공개 표면). 회귀 테스트 9개. 테스트 352→361.
+- `AnalyzerReleases.Unshipped.md` 에 MSGPROT019·020 등록. README·SKILL·Public-API 동기화(Skills-Sync 규칙 — 진단은 공개 표면). 회귀 테스트 10개(MSGPROT019 3 · MSGPROT020 7). 테스트 352→362.
 
 ## 2026-11-10 (4) (상용 서버 하드닝 — KI-49·50: 진단 없는 컴파일 실패 2건)
 
