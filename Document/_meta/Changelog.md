@@ -4,7 +4,7 @@
 
 ## 2026-11-11 (1) (독립 재감사 — 진입 계약 통일·빌드 순서)
 
-- KI-56 해결: 생성 `Deserialize(byte[])` 가 빈 입력에서 `EndOfStreamException` 을 내던 것을 `ArgumentException` 으로 통일해 라이브러리 진입점과 같은 분류 계약을 지키게 했다. 회귀 테스트 3개(`EntryContractTests`), 이빨 확인 완료. 테스트 370→377(호스트 형태 이론 4 + 진입 계약 3).
+- KI-56 해결: 생성 `Deserialize(byte[])` 가 빈 입력에서 `EndOfStreamException` 을 내던 것을 `ArgumentException` 으로 통일해 라이브러리 진입점과 같은 분류 계약을 지키게 했다. 회귀 테스트 3개(`EntryContractTests`), 이빨 확인 완료. 테스트 370→379(호스트 형태 이론 4 + 진입 계약 3 + 빌드 계약 2).
 - KI-55 해결: 병렬 빌드에서 생성기 DLL 이 소비 프로젝트의 `Csc` 보다 늦게 만들어지던 경쟁을 `Source/Directory.Build.targets` 의 `Source/` 소비 프로젝트의 직렬 선행 빌드 타깃으로 제거했다(재진입 전역 속성 누수는 `RemoveProperties` 로 차단). clean+build 단발 연속 0오류(게이트, 재시도 0). `-t:Rebuild` 는 4회 중 2회 실패로 게이트에서 배제. 게이트에서 재시도를 없애 단발 성공만 인정한다.
 - KI-55 최초 기록: 병렬 `dotnet build -t:Rebuild` 가 생성기 analyzer DLL 부재로 간헐 `CS0006` 실패(수정 전 3회 중 1회). `.sln` 에 소비 프로젝트 → 생성기 `ProjectDependencies` 를 선언해 빈도를 11회 중 1회로 줄였고, 남은 경쟁은 `-m:1` 회피와 함께 문서화했다.
 - 이상한 컨테이닝 타입 형태(`static partial class`·`partial record struct`·`readonly partial struct`)에서 중첩 메시지가 생성·컴파일되는지 고정하는 `[Theory]` 4케이스 추가(생성 래퍼가 `static`/`readonly`/`ref` 수식어를 재방출하지 않아도 C# 규칙상 유효함을 4형태 실측 확인 — 재감사의 차단 후보 지적 1번을 컴파일로 반증). 소비자 예외 표(`skills/messageprotocol/SKILL.md`)에 빈 버퍼 분류를 추가.
@@ -12,7 +12,7 @@
 
 ## 2026-11-10 (8) (상용 서버 하드닝 — 최종 판정 CLEAN·게이트 영수증)
 
-- 최종 누적 리뷰를 소스·테스트 마지막 리비전 `2ef74c7`(`a9f343d..2ef74c7`, 39 files +2378/−79)으로 재실행해 **판정줄 `CLEAN`, 12칸 전부 CLEAN, MAJOR 0** 을 받고 원문을 `artifacts/review/final-cumulative.md` 에 저장(1차 리비전 원문은 `final-cumulative-d80a329.md`).
+- 최종 누적 리뷰를 소스·테스트 마지막 리비전 `2ef74c7`(`a9f343d..2ef74c7`, 39 files +2378/−79)으로 재실행해 **판정줄 `CLEAN`, 12칸 전부 CLEAN, MAJOR 0** 을 받고 원문을 `artifacts/review/final-cumulative.md` 에 저장(1차 리비전 원문은 `final-cumulative-d80a329.md`). 이후 독립 재감사에서 이 판정은 `1c8f489` 누적 판정(`artifacts/review/final-cumulative-1c8f489.md`)으로 대체됐다 — 근거 파일은 리비전별로 `final-cumulative-<rev>.md` 로 보존한다.
 - 게이트 영수증 `artifacts/gates/run.log` 신설: 같은 리비전에서 `dotnet build -t:Rebuild`(오류 0·경고 8)·`dotnet test`(net8.0·net9.0 각 370/370)·Sandbox(exit 0)·`git status`·`git diff --stat` 원문을 보관.
 - Roslyn 하네스 2곳이 버리던 생성기 진단을 단언하게 보강(생성기 오류 0·생성 컴파일 오류 0·`AD0001` 부재) — 생성기가 죽어도 텍스트 단언이 다른 이유로 통과하던 구멍.
 - 하드닝 기록 문서의 검토 리비전·파일 증분·경고 수를 실제 리비전 값으로 확정.

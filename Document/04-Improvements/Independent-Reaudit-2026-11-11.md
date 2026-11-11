@@ -19,7 +19,7 @@ tags: [review, reaudit, hardening]
 | CodeGenerator | CLEAN | CLEAN | CLEAN | `artifacts/review/independent-reaudit.md` |
 | 방출 생성 코드 | CLEAN | CLEAN | CLEAN | `artifacts/review/independent-reaudit.md` |
 
-검토 리비전: `f89bc4a`(reviewer 최종 `VERDICT: CLEAN` / `REVIEW: APPROVE` 를 받은 리비전). 소스·테스트 변경의 마지막 커밋은 `859be16` 이고 그 뒤 커밋은 문서·게이트 스크립트뿐이다. 게이트 영수증: `artifacts/gates/run.log`(`artifacts/gates/capture.sh` 가 명령 에코·exit 코드와 함께 생성).
+검토 리비전: `1c8f489`(누적 `a9f343d..1c8f489` reviewer 최종 `VERDICT: CLEAN` / `REVIEW: APPROVE / MAJORS: 0`, 원문 `artifacts/review/final-cumulative-1c8f489.md`). 게이트 영수증: `artifacts/gates/run-1c8f489.log`(clean+build 단발, 재시도 0; test 379/379 ×2 TFM).
 
 ## 2. 발견 목록
 
@@ -34,7 +34,7 @@ tags: [review, reaudit, hardening]
 
 ## 3. 이번에 고친 것
 
-- **KI-56** 생성 `Deserialize(byte[])` 의 빈 입력 분류를 `ArgumentException` 으로 통일 — 와이어·정상 프레임 결과 불변, 테스트 370→377(호스트 theory 4 + 진입 계약 3).
+- **KI-56** 생성 `Deserialize(byte[])` 의 빈 입력 분류를 `ArgumentException` 으로 통일 — 와이어·정상 프레임 결과 불변, 테스트 370→379(호스트 theory 4 + 진입 계약 3 + 빌드 계약 2).
 - **KI-55** 병렬 `dotnet build -t:Rebuild` 의 간헐 `CS0006`(생성기 analyzer DLL 미생성 상태로 csc 실행)을 `Source/Directory.Build.targets` 의 직렬 선행 빌드로 **해결**(clean+build 단발 연속 0오류(`-t:Rebuild` 는 4회 중 2회 실패 — 게이트 아님), clean+build 단발 3회 연속 0오류). 게이트에서 재시도를 제거해 단발 성공만 인정한다.
 - 게이트 영수증을 손으로 쓰지 않고 스크립트 산출물로 바꿈 — 재시도 사실까지 기록한다.
 
@@ -67,7 +67,7 @@ KI-29(구체 베이스 멤버의 파생 필드 유실) · KI-34(공유 인스턴
 | 게이트 | 결과 |
 | --- | --- |
 | `dotnet clean` + `dotnet build MessageProtocol.sln -c Release` (단발, 재시도 0) | 오류 0, 경고 8(기존 종류). `-t:Rebuild` 는 4회 중 2회 실패 — 게이트에서 배제(MSBuild 병렬 Clean 경쟁, KI-55) |
-| `dotnet test MessageProtocol.sln -c Release` | net8.0 377/377, net9.0 377/377, 실패 0 |
+| `dotnet test MessageProtocol.sln -c Release` | net8.0 379/379, net9.0 379/379, 실패 0 |
 | `dotnet run --project Sandbox/MessageProtocol.Sandbox -c Release` | 종료 코드 0 |
 | 버전·의존성·Legacy | 3.2.1 유지, PackageReference 변경 0, `Legacy/` 변경 0 |
 

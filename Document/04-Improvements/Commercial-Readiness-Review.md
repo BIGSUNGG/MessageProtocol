@@ -13,10 +13,10 @@ updated: 2026-11-11
 
 ## 3.2.1 독립 재감사 (2026-11-11)
 
-이전 하드닝 패스의 CLEAN 판정을 근거로 인용하지 않고 `Source/`·`Test/`·`Document/` 전면을 다시 읽은 라운드. 기준 커밋 `a9f343d`(3.2.1), 검토 리비전 `ccca573`.
+이전 하드닝 패스의 CLEAN 판정을 근거로 인용하지 않고 `Source/`·`Test/`·`Document/` 전면을 다시 읽은 라운드. 기준 커밋 `a9f343d`(3.2.1), 검토 리비전 `1c8f489`.
 
 - 차원 × 영역 판정표·발견 목록·미검증 항목: [Independent-Reaudit-2026-11-11](./Independent-Reaudit-2026-11-11.md)
-- 판정 원문: `artifacts/review/independent-reaudit.md` — 개별 라운드 `VERDICT: CLEAN`, 스탬프 `REVIEW: APPROVE / MAJORS: 0`
+- 판정 원문: `artifacts/review/final-cumulative-1c8f489.md`(누적, `VERDICT: CLEAN` / `REVIEW: APPROVE / MAJORS: 0`)와 `artifacts/review/independent-reaudit.md`(라운드별) — 개별 라운드 `VERDICT: CLEAN`, 스탬프 `REVIEW: APPROVE / MAJORS: 0`
 - **KI-56 해결**: 생성 `T.Deserialize(byte[])` 가 빈 입력을 `EndOfStreamException`(손상 프레임)으로 분류해 라이브러리 진입점(`ArgumentException`, 호출자 오류)과 어긋나던 것을 통일. 회귀 `EntryContractTests` 3개.
 - - **KI-55 해결(게이트 경로)**: 게이트를 `dotnet clean` 후 단발 `dotnet build`(재시도 0)로 고정하고, `Source/` 소비 프로젝트가 컴파일 직전에 생성기를 직렬 빌드하도록 `Source/Directory.Build.targets` 를 추가해 게이트 빌드의 간헐 `CS0006` 을 없앴다. `-t:Rebuild` 자체는 MSBuild 병렬 Clean 경쟁으로 여전히 비결정적(4회 중 2회 실패)이므로 게이트에서 배제했다.
 - 차단 후보로 올라온 "생성 래퍼가 `static`/`readonly`/`ref` 미방출로 빌드 실패" 지적은 컴파일로 **거짓 양성 반증**(4형태 호스트 0오류) 후 `[Theory]` 4케이스로 고정.

@@ -6,20 +6,20 @@ tags: [review, hardening, commercial-readiness]
 
 # Commercial Server Hardening Review (2026-11-10)
 
-기준 커밋 `a9f343d`(3.2.1) → 마지막 Source/·Test/ 변경 커밋 `2ef74c7`(이후 커밋은 문서 전용). 목적: **상용 Unity 게임 서버**(서버 = .NET 8/9, 클라이언트 = Unity · netstandard2.1 · IL2CPP, 불신 클라이언트가 보낸 바이트를 서버가 역직렬화)에서 써도 문제가 없는지 보안·속도·구조 3차원으로 전수 검토하고, 실사용 장애 시나리오의 테스트 공백을 메우는 것. 와이어 포맷·비호환 공개 API·의존성·버전은 불변 유지했다.
+기준 커밋 `a9f343d`(3.2.1) → 마지막 Source/·Test/ 변경 커밋 `1c8f489`. 목적: **상용 Unity 게임 서버**(서버 = .NET 8/9, 클라이언트 = Unity · netstandard2.1 · IL2CPP, 불신 클라이언트가 보낸 바이트를 서버가 역직렬화)에서 써도 문제가 없는지 보안·속도·구조 3차원으로 전수 검토하고, 실사용 장애 시나리오의 테스트 공백을 메우는 것. 와이어 포맷·비호환 공개 API·의존성·버전은 불변 유지했다.
 
 ## 1. 영역 × 차원 최종 판정
 
-검토자: `opencode-go/deepseek-v4.1-flash` reviewer 서브에이전트(review-until-clean 절차, review-structure/security/performance 기준). 각 칸의 근거 파일은 `artifacts/review/final-cumulative.md`(누적 diff `a9f343d..2ef74c7` 최종 리뷰 — 판정줄 `CLEAN`, 12칸 전부 CLEAN, MAJOR 0)이며, 1차 리비전(`d80a329`) 판정 원문은 `artifacts/review/final-cumulative-d80a329.md`. 영역별 선행 라운드 원문은 1차 감사 4건(`phase1-core.md`·`phase1-generator.md`·`phase1-generated.md`·`phase1-tests.md`)과 아래 §2 라운드 기록에 있다.
+검토자: `opencode-go/deepseek-v4.1-flash` reviewer 서브에이전트(review-until-clean 절차, review-structure/security/performance 기준). 각 칸의 근거 파일은 `artifacts/review/final-cumulative-1c8f489.md`(누적 diff `a9f343d..1c8f489` 최종 리뷰 — `VERDICT: CLEAN`, 스탬프 `REVIEW: APPROVE / MAJORS: 0`, 12칸 전부 CLEAN)이며, 1차 리비전(`d80a329`) 판정 원문은 `artifacts/review/final-cumulative-d80a329.md`. 영역별 선행 라운드 원문은 1차 감사 4건(`phase1-core.md`·`phase1-generator.md`·`phase1-generated.md`·`phase1-tests.md`)과 아래 §2 라운드 기록에 있다.
 
 | 영역 | 구조 | 보안 | 속도 | 근거 파일 |
 | --- | --- | --- | --- | --- |
-| Core 런타임 | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative.md` |
-| MessageProtocol(패키징) | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative.md` |
-| CodeGenerator | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative.md` |
-| 방출 생성 코드 | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative.md` |
+| Core 런타임 | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative-1c8f489.md` |
+| MessageProtocol(패키징) | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative-1c8f489.md` |
+| CodeGenerator | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative-1c8f489.md` |
+| 방출 생성 코드 | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative-1c8f489.md` |
 
-검토 리비전: `2ef74c7`(마지막 Source/·Test/ 변경 커밋). 누적 diff `a9f343d..2ef74c7`, 39 files, +2378/−79. 게이트 영수증 원문은 `artifacts/gates/run.log`(같은 리비전에서 `-t:Rebuild` 재실행 포함).
+검토 리비전: `1c8f489`(마지막 Source/·Test/ 변경 커밋). 누적 diff `a9f343d..1c8f489`, 44 files, +2660/−87. 최종 판정 원문: `artifacts/review/final-cumulative-1c8f489.md`(`VERDICT: CLEAN` / `REVIEW: APPROVE / MAJORS: 0`). 게이트 영수증: `artifacts/gates/run-1c8f489.log`(clean+build 단발, 재시도 0, test 379/379 ×2 TFM, Sandbox exit 0).
 
 ## 2. 라운드 기록
 
@@ -31,7 +31,7 @@ tags: [review, hardening, commercial-readiness]
 | 영역 B/C/D 최종 | 9칸 | B 구조 ISSUES(권장 3), C·D 6칸 CLEAN | ref-kind 판정 교정 + 주석 정합 |
 | 최종 누적 1차 (`d80a329`) | 12칸 | ISSUES(12칸 CLEAN, MAJOR 0) — 영역 밖 권장 3건 | `.gitignore` 복귀, 테스트 수 정리, 하네스 진단 단언 |
 | 최종 누적 2차 (`9a0c59a`) | 12칸 | **CLEAN** | AD0001 가드 반영 |
-| 최종 누적 3차 (`2ef74c7`) | 12칸 | **CLEAN, 12칸 전부 CLEAN, MAJOR 0** | 동일 리비전 게이트 재실행·문서 수치 확정 |
+| 최종 누적 3차 (`1c8f489`) | 12칸 | **CLEAN, 12칸 전부 CLEAN, MAJOR 0** | `artifacts/review/final-cumulative-1c8f489.md`, 동일 리비전 게이트 `run-1c8f489.log` |
 
 ## 3. 이번에 고친 결함
 
