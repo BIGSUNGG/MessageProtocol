@@ -6,7 +6,7 @@
 
 - **KI-53 해결** — 제네릭 판독이 ClassId 3바이트를 검증 없이 버려, 직접 제네릭 진입·그래프 밖 위임에서 같은 선언의 **다른 구성** 프레임이 조용히 재해석되던 KI-5 계열 사각지대. 등록된 ClassId 와 비교해 불일치는 `InvalidDataException`, 미등록(0)은 종전 수락 경로 유지 — 정상 프레임·와이어 불변.
 - **KI-54 해결** — 수신 측 object 디스패치에 회복 경로가 없어, 프로토콜 DLL 을 분리하고 그 멤버를 한 번도 실행하지 않은 서버에서 **첫 클라이언트 프레임이 `KeyNotFoundException`** 으로 실패하던 문제. 하위 호환 공개 API **`MessageSerializer.RegisterAssembly(Assembly)`** 추가(`RunModuleConstructor`, 멱등) + 미등록 예외 메시지에 헤더 분해·`RegisterAssembly` 안내(예외 타입 불변). README·Public-API·SKILL 의 "module load" 서술 정정.
-- 회귀 테스트 7개(GenericClassIdValidationTests 4 · ReceiveSideRegistrationTests 3). 이빨 확인: ClassId 검사 무력화 시 4개 중 2개 실패. 테스트 361→368.
+- 회귀 테스트 8개(GenericClassIdValidationTests 4 · ReceiveSideRegistrationTests 4 — 모듈 이니셜라이저 예외 래핑 실측 포함). 이빨 확인: ClassId 검사 무력화 시 4개 중 2개 실패. 테스트 361→369.
 
 ## 2026-11-10 (5) (상용 서버 하드닝 — KI-51·52: 진단 신설 MSGPROT019·020)
 
