@@ -1,0 +1,16 @@
+<Project>
+  <!--
+    KI-55: 소비 프로젝트는 생성기를 OutputItemType="Analyzer" 로 참조한다. 병렬 빌드에서
+    소비 프로젝트의 Csc 가 생성기 DLL 을 먼저 요구하면 메타데이터 파일 부재(CS0006)로 실패한다.
+    .sln 의 ProjectDependencies 만으로는 부족했다(11회 중 1회 재발). 생성을 컴파일 앞에 고정한다.
+  -->
+  <Target Name="EnsureMessageProtocolCodeGeneratorIsBuilt"
+          BeforeTargets="CoreCompile"
+          Condition="'$(MSBuildProjectName)' != 'MessageProtocol.CodeGenerator'">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)MessageProtocol.CodeGenerator\MessageProtocol.CodeGenerator.csproj"
+             Targets="Build"
+             BuildInParallel="false"
+             Properties="Configuration=$(Configuration)"
+             RemoveProperties="TargetFramework;TargetFrameworks;RuntimeIdentifier" />
+  </Target>
+</Project>
