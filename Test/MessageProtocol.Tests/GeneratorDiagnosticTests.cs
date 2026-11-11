@@ -27,6 +27,11 @@ public class GeneratorDiagnosticTests
 
         var driver = CSharpGeneratorDriver.Create(new MessageCodeGenerator().AsSourceGenerator());
         driver = (CSharpGeneratorDriver)driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var diagnostics);
+
+        // Guarded once here for every generator-driven test: a generator crash is reported as AD0001, which Roslyn
+        // classifies as a *Warning*, so a caller that only looks for Error diagnostics would never see it.
+        Assert.DoesNotContain(diagnostics, static d => d.Id == "AD0001");
+
         var runResult = driver.GetRunResult();
 
         var generated = string.Concat(
@@ -928,7 +933,6 @@ public class GeneratorDiagnosticTests
 
         var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(source);
 
-        Assert.DoesNotContain(diagnostics, d => d.Id == "AD0001");
         Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("MSGPROT"));
         Assert.Empty(compileErrors);
 
@@ -1887,7 +1891,6 @@ public class GeneratorDiagnosticTests
         var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(source);
 
         // All three types are generated without AD0001 (generator abort).
-        Assert.DoesNotContain(diagnostics, d => d.Id == "AD0001");
         Assert.Contains("class Outer", generated);
         Assert.Contains("Outer.Inner", generated);
         Assert.Contains("Outer_Inner", generated);
@@ -1954,7 +1957,6 @@ public class GeneratorDiagnosticTests
             + Footer);
 
         Assert.Contains(diagnostics, d => d.Id == expectedDiagnostic);
-        Assert.DoesNotContain(diagnostics, d => d.Id == "AD0001");
     }
 
     [Fact]
