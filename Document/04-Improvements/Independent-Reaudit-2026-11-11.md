@@ -19,22 +19,22 @@ tags: [review, reaudit, hardening]
 | CodeGenerator | CLEAN | CLEAN | CLEAN | `artifacts/review/independent-reaudit.md` |
 | 방출 생성 코드 | CLEAN | CLEAN | CLEAN | `artifacts/review/independent-reaudit.md` |
 
-검토 리비전: `3dc6029`(소스·테스트 변경의 마지막 커밋). 게이트 영수증: `artifacts/gates/run.log`(`artifacts/gates/capture.sh` 가 명령 에코·exit 코드와 함께 생성).
+검토 리비전: `ccca573`(소스·테스트 변경의 마지막 커밋). 게이트 영수증: `artifacts/gates/run.log`(`artifacts/gates/capture.sh` 가 명령 에코·exit 코드와 함께 생성).
 
 ## 2. 발견 목록
 
 | # | 지적 | 판정 | 근거 | 조치 |
 | --- | --- | --- | --- | --- |
-| 1 | 생성 래퍼가 컨테이닝 타입의 `static`/`readonly`/`ref` 수식어를 재방출하지 않아 소비자 빌드가 깨진다 (`ContainingTypeMetadata.cs:44-48`, `Define.cs:25`) | **거짓 양성** | C# 은 partial 선언 간 `static`·`readonly`·`ref` 생략을 허용한다. 실측: 지적문이 든 수식어를 모두 포함한 4형태(`static partial class`·`partial record struct`·`readonly partial struct`·`ref partial struct`)에서 `compileErrors` 0 | 컴파일로 반증. 이 형태가 계속 동작하도록 `[Theory] message_inside_an_unusual_host_shape_still_compiles` 3케이스로 고정(`GeneratorDiagnosticTests.cs`) |
+| 1 | 생성 래퍼가 컨테이닝 타입의 `static`/`readonly`/`ref` 수식어를 재방출하지 않아 소비자 빌드가 깨진다 (`ContainingTypeMetadata.cs:44-48`, `Define.cs:25`) | **거짓 양성** | C# 은 partial 선언 간 `static`·`readonly`·`ref` 생략을 허용한다. 실측: 지적문이 든 수식어를 모두 포함한 4형태(`static partial class`·`partial record struct`·`readonly partial struct`·`ref partial struct`)에서 `compileErrors` 0 | 컴파일로 반증. 이 형태가 계속 동작하도록 `[Theory] message_inside_an_unusual_host_shape_still_compiles` 4케이스로 고정(`GeneratorDiagnosticTests.cs`) |
 | 2 | 생성 `Deserialize(byte[])` 가 빈 입력을 `EndOfStreamException` 으로, 라이브러리 진입점은 `ArgumentException` 으로 분류 (`Method.cs:184-189`) | **실결함 — 수정** | 동일 입력·동일 의미의 두 공개 경로가 다른 예외 타입 → 서버 예외 분류기가 "호출자 버그"와 "피어 프레임 손상"을 뒤바꾼다 | 생성 코드에 `data.Length == 0` 검사 추가. 회귀 3개(`EntryContractTests`), 이빨 확인(가드 제거 시 `Expected ArgumentException / Actual EndOfStreamException`). KI-56 |
 | 3 | `SanitizeHintName` 이 단사가 아니다 — `My_Msg` 와 `My＿Msg`(U+FF3F) 가 같은 힌트로 접혀 `AddSource` 중복 예외 → 그 컴파일의 생성 소스 전체 유실(AD0001) (`MessageCodeGenerator.cs:438-452`) | **실결함 — 잔존** | 치환 방식이라 화이트리스트 밖 문자를 모두 `_` 로 접는다. 전 메시지가 한 콜백에서 방출되므로 파급이 전량 | 이번에 고치지 않음(아래 §4) |
 | 4 | 컬렉션 판정이 `ToDisplayString()` 접두 비교와 `OriginalDefinition` 비교로 이중화 (`SerializationGraph.cs:90-92` ↔ `Member.cs:576`) | **잔존(강건성)** | 접두 일치는 "동등"보다 넓어, 표시 문자열만 같은 다른 타입에서 읽기 경로가 `List<T>` 를 대입하는 코드를 방출할 수 있다(현실 발생 낮음) | 이번에 고치지 않음(아래 §4) |
 | 5 | `PooledBuffer` XML 주석이 "동시 Dispose 정확히 1회"를 계약으로 광고하지만 동시 **읽기** 규약은 없다 (`PooledBuffer.cs:14-20`) | **문서 갭** | `Span` 이 `Buffer`·`Length` 를 따로 읽어 반납과 겹치면 다른 대여자의 바이트를 가리킬 수 있다 | 이번에 고치지 않음(아래 §4) |
-| 6 | 중첩 메시지 테스트가 plain 호스트만 검증 | **수정** | 1번의 반증과 함께 해소 | `[Theory]` 3케이스 추가 |
+| 6 | 중첩 메시지 테스트가 plain 호스트만 검증 | **수정** | 1번의 반증과 함께 해소 | `[Theory]` 4케이스 추가 |
 
 ## 3. 이번에 고친 것
 
-- **KI-56** 생성 `Deserialize(byte[])` 의 빈 입력 분류를 `ArgumentException` 으로 통일 — 와이어·정상 프레임 결과 불변, 테스트 370→376(호스트 theory 3 + 진입 계약 3).
+- **KI-56** 생성 `Deserialize(byte[])` 의 빈 입력 분류를 `ArgumentException` 으로 통일 — 와이어·정상 프레임 결과 불변, 테스트 370→377(호스트 theory 4 + 진입 계약 3).
 - **KI-55** 병렬 `dotnet build -t:Rebuild` 의 간헐 `CS0006`(생성기 analyzer DLL 미생성 상태로 csc 실행)을 `.sln` 의존 선언으로 완화하고, 남은 경쟁과 `-m:1` 회피를 기록.
 - 게이트 영수증을 손으로 쓰지 않고 스크립트 산출물로 바꿈 — 재시도 사실까지 기록한다.
 
