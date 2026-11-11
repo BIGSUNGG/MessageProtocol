@@ -19,7 +19,7 @@ tags: [review, reaudit, hardening]
 | CodeGenerator | CLEAN | CLEAN | CLEAN | `artifacts/review/independent-reaudit.md` |
 | 방출 생성 코드 | CLEAN | CLEAN | CLEAN | `artifacts/review/independent-reaudit.md` |
 
-검토 리비전: `ccca573`(소스·테스트 변경의 마지막 커밋). 게이트 영수증: `artifacts/gates/run.log`(`artifacts/gates/capture.sh` 가 명령 에코·exit 코드와 함께 생성).
+검토 리비전: `859be16`(소스·테스트 변경의 마지막 커밋). 게이트 영수증: `artifacts/gates/run.log`(`artifacts/gates/capture.sh` 가 명령 에코·exit 코드와 함께 생성).
 
 ## 2. 발견 목록
 
