@@ -6,11 +6,11 @@ tags: [review, hardening, commercial-readiness]
 
 # Commercial Server Hardening Review (2026-11-10)
 
-기준 커밋 `a9f343d`(3.2.1) → 최종 `84e2719`. 목적: **상용 Unity 게임 서버**(서버 = .NET 8/9, 클라이언트 = Unity · netstandard2.1 · IL2CPP, 불신 클라이언트가 보낸 바이트를 서버가 역직렬화)에서 써도 문제가 없는지 보안·속도·구조 3차원으로 전수 검토하고, 실사용 장애 시나리오의 테스트 공백을 메우는 것. 와이어 포맷·비호환 공개 API·의존성·버전은 불변 유지했다.
+기준 커밋 `a9f343d`(3.2.1) → 마지막 Source/·Test/ 변경 커밋 `d80a329`(이후 커밋은 문서 전용). 목적: **상용 Unity 게임 서버**(서버 = .NET 8/9, 클라이언트 = Unity · netstandard2.1 · IL2CPP, 불신 클라이언트가 보낸 바이트를 서버가 역직렬화)에서 써도 문제가 없는지 보안·속도·구조 3차원으로 전수 검토하고, 실사용 장애 시나리오의 테스트 공백을 메우는 것. 와이어 포맷·비호환 공개 API·의존성·버전은 불변 유지했다.
 
 ## 1. 영역 × 차원 최종 판정
 
-검토자: `opencode-go/deepseek-v4.1-flash` reviewer 서브에이전트(review-until-clean 절차, review-structure/security/performance 기준). 각 칸의 근거 파일은 `artifacts/review/final-cumulative.md`(누적 diff `a9f343d..84e2719` 최종 리뷰, 판정 `APPROVE`, MAJOR 0)이며, 영역별 선행 라운드 원문은 1차 감사 4건(`phase1-core.md`·`phase1-generator.md`·`phase1-generated.md`·`phase1-tests.md`)과 아래 §2 라운드 기록에 있다.
+검토자: `opencode-go/deepseek-v4.1-flash` reviewer 서브에이전트(review-until-clean 절차, review-structure/security/performance 기준). 각 칸의 근거 파일은 `artifacts/review/final-cumulative.md`(누적 diff `a9f343d..d80a329` 최종 리뷰, 판정 `APPROVE`, MAJOR 0)이며, 영역별 선행 라운드 원문은 1차 감사 4건(`phase1-core.md`·`phase1-generator.md`·`phase1-generated.md`·`phase1-tests.md`)과 아래 §2 라운드 기록에 있다.
 
 | 영역 | 구조 | 보안 | 속도 | 근거 파일 |
 | --- | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ tags: [review, hardening, commercial-readiness]
 | CodeGenerator | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative.md` |
 | 방출 생성 코드 | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative.md` |
 
-검토 리비전: `84e2719` (누적 diff `a9f343d..84e2719`, 38 files).
+검토 리비전: `d80a329`(마지막 Source/·Test/ 변경 커밋). 누적 diff `a9f343d..d80a329`, 38 files, +2242/−79. 이후 커밋은 문서·`.gitignore` 전용이라 코드 상태가 같다.
 
 ## 2. 라운드 기록
 
