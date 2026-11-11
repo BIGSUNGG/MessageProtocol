@@ -24,11 +24,34 @@ namespace MessageProtocol.CodeGenerator.Metadata
         public const string SerializeName = "Serialize";
         public const string DeserializeName = "Deserialize";
 
-        /// <summary>Prefix of every generated payload helper method — reserved for the generator.</summary>
-        public const string HelperPrefix = "__";
+        /// <summary>
+        /// The four exact payload-helper prefixes the emitter produces. Reserving only these keeps source compatibility:
+        /// an unrelated user member such as <c>__version</c> never collides with generated code, so rejecting every
+        /// <c>__</c>-prefixed name would break declarations that compiled before (review round 2 on the hardening diff).
+        /// </summary>
+        public static readonly string[] HelperPrefixes =
+        {
+            "__WritePayload_",
+            "__PopulatePayload_",
+            "__ReadPayload_",
+            "__CreateInstance_",
+        };
 
-        /// <summary>Description of the reserved-name collision passed to MSGPROT020 when a <c>__</c> name is used.</summary>
+        /// <summary>Description of the reserved-name collision passed to MSGPROT020 when a helper name is used.</summary>
         const string HelperMemberDescription = "__WritePayload_…/__PopulatePayload_… (payload helpers)";
+
+        static bool StartsWithHelperPrefix(string name)
+        {
+            foreach (string prefix in HelperPrefixes)
+            {
+                if (name.StartsWith(prefix, System.StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
 
         /// <summary>
         /// Finds the first declared member whose name collides with a generated member.
@@ -52,9 +75,10 @@ namespace MessageProtocol.CodeGenerator.Metadata
 
                 string name = member.Name;
 
-                // The `__` prefix is reserved for the generated payload helper methods. Reserving the whole prefix
-                // (instead of the four exact helper names) keeps the check independent of the per-type helper suffix.
-                if (name.StartsWith(HelperPrefix, System.StringComparison.Ordinal))
+                // Only the four emitted helper prefixes are reserved. The per-type suffix differs per graph, so a member
+                // that matches a prefix but not an emitted helper of this type cannot collide — rejecting it would be a
+                // false positive that breaks previously compiling user code.
+                if (StartsWithHelperPrefix(name))
                 {
                     collidingMember = member;
                     generatedMemberName = HelperMemberDescription;
@@ -116,13 +140,20 @@ namespace MessageProtocol.CodeGenerator.Metadata
         /// </summary>
         static bool IsCollidingWithModuleInitializer(ISymbol member)
         {
-            return member is not IMethodSymbol method || method.Parameters.Length == 0;
+            // Arity is part of a C# signature: `Initialize<T>()` is a legal overload of the generated `Initialize()`.
+            return member is not IMethodSymbol method || (method.Arity == 0 && method.Parameters.Length == 0);
         }
 
         /// <summary>Generated overloads: <c>Serialize(T)</c> and <c>Serialize(T, ref MessageBufferWriter)</c>.</summary>
         static bool CollidesWithGeneratedSerialize(IMethodSymbol method, INamedTypeSymbol messageType)
         {
             var parameters = method.Parameters;
+
+            // Arity is part of a C# signature, so `Serialize<T>(T message)` does not collide with `Serialize(T message)`.
+            if (method.Arity != 0)
+            {
+                return false;
+            }
 
             if (parameters.Length == 1)
             {
@@ -139,6 +170,11 @@ namespace MessageProtocol.CodeGenerator.Metadata
         static bool CollidesWithGeneratedDeserialize(IMethodSymbol method)
         {
             var parameters = method.Parameters;
+            if (method.Arity != 0)
+            {
+                return false;
+            }
+
             if (parameters.Length != 1)
             {
                 return false;

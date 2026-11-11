@@ -2260,6 +2260,13 @@ public class GeneratorDiagnosticTests
                 public int SerializeCount { get; set; }
                 public int MessageIdValue { get; set; }
                 public void Initialize(int value) { SerializeCount = value; }
+                // Only the four emitted helper prefixes are reserved: a plain `__` name never collides, so it must keep
+                // compiling (an earlier revision reserved the whole prefix and turned this into an Error).
+                [MessageInclude] private int __version;
+                // Arity is part of a C# signature, so these are legal overloads of the generated members.
+                public void Initialize<T>() { }
+                public void Serialize<T>(T message) { }
+                public void Deserialize<T>(byte[] buffer) { }
             }
             """ + Footer);
 

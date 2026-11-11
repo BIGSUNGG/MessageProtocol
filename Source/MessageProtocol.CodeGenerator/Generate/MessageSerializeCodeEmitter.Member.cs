@@ -905,12 +905,33 @@ namespace MessageProtocol.CodeGenerator.Generate
             static int GetMinimumElementWireSize(
                 ITypeSymbol typeSymbol,
                 SerializationGraph graph,
-                System.Collections.Generic.HashSet<ITypeSymbol>? inProgress = null)
+                System.Collections.Generic.HashSet<ITypeSymbol>? inProgress = null,
+                System.Collections.Generic.Dictionary<ITypeSymbol, int>? memo = null)
+            {
+                memo ??= new System.Collections.Generic.Dictionary<ITypeSymbol, int>(SymbolEqualityComparer.Default);
+
+                // Memoized: the helper is called once per variable-size collection member, and a shared struct appears in
+                // many of them — without the cache a diamond-shaped graph re-walks the same subtree per member.
+                if (memo.TryGetValue(typeSymbol, out int cached))
+                {
+                    return cached;
+                }
+
+                int computed = ComputeMinimumElementWireSize(typeSymbol, graph, inProgress, memo);
+                memo[typeSymbol] = computed;
+                return computed;
+            }
+
+            static int ComputeMinimumElementWireSize(
+                ITypeSymbol typeSymbol,
+                SerializationGraph graph,
+                System.Collections.Generic.HashSet<ITypeSymbol>? inProgress,
+                System.Collections.Generic.Dictionary<ITypeSymbol, int> memo)
             {
                 // 1) An enum occupies exactly its underlying primitive.
                 if (typeSymbol.TypeKind == TypeKind.Enum && typeSymbol is INamedTypeSymbol enumType && enumType.EnumUnderlyingType != null)
                 {
-                    return GetMinimumElementWireSize(enumType.EnumUnderlyingType, graph, inProgress);
+                    return GetMinimumElementWireSize(enumType.EnumUnderlyingType, graph, inProgress, memo);
                 }
 
                 // 2) Fixed-size primitives, including boolean (1) and decimal (16) — they lack bulk copy only because they
@@ -952,7 +973,7 @@ namespace MessageProtocol.CodeGenerator.Generate
                     int sum = 0;
                     foreach (var member in TypeMetadata.GetWireMembers(model.Metadata))
                     {
-                        sum += GetMinimumElementWireSize(member.Type, graph, inProgress);
+                        sum += GetMinimumElementWireSize(member.Type, graph, inProgress, memo);
                     }
 
                     inProgress.Remove(typeSymbol);
