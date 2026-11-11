@@ -19,6 +19,8 @@ tags: [review, hardening, commercial-readiness]
 | CodeGenerator | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative-1c8f489.md` |
 | 방출 생성 코드 | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative-1c8f489.md` |
 
+게이트 영수증은 소스·테스트 리비전에 결속한다(`run-1c8f489.log`) — 이후 커밋은 문서·게이트 스크립트 전용이라 HEAD 해시가 문서 수정마다 변하므로, 영수증 대조는 항상 소스 리비전의 사본으로 한다.
+
 검토 리비전: `1c8f489`(마지막 Source/·Test/ 변경 커밋). 누적 diff `a9f343d..1c8f489`, 44 files, +2660/−87. 최종 판정 원문: `artifacts/review/final-cumulative-1c8f489.md`(`VERDICT: CLEAN` / `REVIEW: APPROVE / MAJORS: 0`). 게이트 영수증: `artifacts/gates/run-1c8f489.log`(clean+build 단발, 재시도 0, test 379/379 ×2 TFM, Sandbox exit 0).
 
 ## 2. 라운드 기록
