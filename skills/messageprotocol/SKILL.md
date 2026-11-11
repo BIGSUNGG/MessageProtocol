@@ -172,7 +172,7 @@ The generator reports misuse at compile time. Codes 007 and 009 are unassigned. 
 | MSGPROT017 | A child's full-name hash resolved to 0 (reserved) | Rename the type or assign an explicit id |
 | MSGPROT018 | `[Message]` arguments don't match the kind (e.g. `NonId` with `id`/`category`) | Remove the extra arguments |
 | MSGPROT019 | The type (or a containing type) is `private`/`protected`, so the generated `[ModuleInitializer]` would be a CS8814 error inside code you cannot edit | Make the type and its containers `public`, `internal` or `protected internal` — or register manually with `RegisterType` / `RegisterGenericConstruction` |
-| MSGPROT020 | A user member's name collides with a member the generator also declares (`MessageId`, `Initialize`, `Serialize`, `Deserialize`, or any `__`-prefixed helper) | Rename the member |
+| MSGPROT020 | A user member's name collides with a member the generator also declares (`MessageId`, `Initialize`, `Serialize`, `Deserialize`, or one of the four helper prefixes `__WritePayload_`, `__PopulatePayload_`, `__ReadPayload_`, `__CreateInstance_`) with a matching signature | Rename the member |
 
 ### Runtime exceptions
 

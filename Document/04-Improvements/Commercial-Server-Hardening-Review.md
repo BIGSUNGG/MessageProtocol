@@ -57,10 +57,10 @@ tags: [review, hardening, commercial-readiness]
 | 2 | 다중 스레드 동시 직렬화·등록 경합 | 클레임 선점+롤백 `MessageSerializer.cs`, volatile 캐시, `ConcurrentDictionary` 디스패치 표 | `ConcurrentRoundTripStressTests.concurrent_mixed_type_round_trips_never_cross_type_boundaries`, `SerializerCacheTests.concurrently_registering_the_same_type_with_different_delegates_fails_exactly_one_side_and_the_cache_holds_only_the_winner`, `PooledBufferCopyOwnershipTests.concurrent_dispose_of_copies_returns_to_pool_exactly_once` | 충분 |
 | 3 | GC·메모리 압박과 버퍼 풀 무결성 | writer 증설 반납, 공유 Owner, `Interlocked.Exchange` 원자 회수(KI-44), 요소 최소 크기 가드(KI-48) | `WriterAbortPoolIntegrityTests.pool_stays_clean_after_serialization_aborted_by_throwing_getter`, `abort_on_pooledbuffer_path_keeps_subsequent_pooled_round_trips_exact`, `CollectionGuardTests.decimal_collection_count_exceeding_remaining_bytes_throws_before_allocation` | 충분 |
 | 4 | 대형·깊은 메시지 | reader/writer 깊이 상한 64 + KI-47 값 타입 재귀 가드, `long` 증설 산술 | `NestingDepthTests.nesting_beyond_the_default_limit_is_rejected_with_invaliddataexception_instead_of_stack_overflow`, `deep_chain_serialization_is_rejected_with_invalidoperationexception_instead_of_stack_overflow`, `recursive_struct_read_beyond_the_default_limit_is_rejected_with_invaliddataexception`, `WriterGrowthTests.grow_capacity_stays_non_negative_and_keeps_headroom_beyond_1gb` | 충분 |
-| 5 | 피어 버전 불일치 | 헤더 MessageId 검증(KI-5), 선택형 `DeserializeExact`, KI-53 구성 ClassId 대조, ADR-0006 레이아웃 동결 | `WireAndBufferTests.generic_entry_rejects_frames_with_remaining_bytes`, `NetStandardFallbackTests.deserialize_exact_rejects_trailing_bytes_on_fallback_path`, `GenericClassIdValidationTests.other_construction_frame_is_rejected_at_the_direct_generic_entry` | 충분(스키마 진화는 잔존 제약) |
+| 5 | 피어 버전 불일치 | 헤더 MessageId 검증(KI-5), 선택형 `DeserializeExact`, KI-53 구성 ClassId 대조, ADR-0006 레이아웃 동결 | `WireAndBufferTests.generic_entry_rejects_frames_with_remaining_bytes`, `NetStandardFallbackTests.deserialize_exact_rejects_trailing_bytes_on_fallback_path`, `GenericClassIdValidationTests.frame_of_another_construction_is_rejected_by_the_direct_generic_entry` | 충분(스키마 진화는 잔존 제약) |
 | 6 | IL2CPP·AOT(netstandard2.1 폴백) | `CollectionsMarshal` 부재 시 폴백 루프 방출(KI-50 분리), 정적 추상 미사용, `ModuleInitializer` 폴리필 | `NetStandardFallbackTests.fixture_assembly_targets_the_netstandard2_1_profile`, `all_five_fallback_collection_shapes_round_trip`, `fallback_list_bulk_allocation_guard_executes`, `read_side_nesting_depth_guard_executes_on_fallback_path` | 부분 — 폴백 생성 코드는 실행 검증, **실제 Unity 에디터 로드·IL2CPP 빌드는 미검증**(§6) |
 | 7 | 예외 발생 후 상태 일관성 | 등록 롤백, 던지지 않는 cctor + 복구 블록, 컨텍스트 null 거부, 깊이 0 클램프 | `SerializerCacheTests.early_access_running_the_cctor_first_still_recovers_via_later_delegate_registration`, `registration_failed_by_validation_rolls_back_the_claim_so_reregistration_is_possible`, `registergenericconstruction_failure_rolls_back_the_classid_too`, `ReferenceContextTests.context_remains_unpoisoned_and_usable_after_a_rejection` | 충분 |
-| 8 | 수신 전용 프로세스의 등록 시점(모듈 이니셜라이저 지연 실행) | `MessageSerializer.RegisterAssembly(Assembly)`(KI-54) + 미등록 예외의 회복 안내 | `ReceiveSideRegistrationTests.a_throwing_module_initializer_surfaces_as_type_initialization_exception`, `ReceiveSideRegistrationTests.*`(로드만으로 미등록 → 등록 후 성공) | 충분(문서 절차 포함) |
+| 8 | 수신 전용 프로세스의 등록 시점(모듈 이니셜라이저 지연 실행) | `MessageSerializer.RegisterAssembly(Assembly)`(KI-54) + 미등록 예외의 회복 안내 | `ReceiveSideRegistrationTests.a_throwing_module_initializer_surfaces_as_type_initialization_exception`, `ReceiveSideRegistrationTests.unregistered_id_failure_names_the_wire_decomposition_and_the_receive_side_recovery`, `register_assembly_publishes_the_generated_registrations_of_a_loaded_protocol_assembly` | 충분(문서 절차 포함) |
 | 9 | 프레임 크기 상한·레이트 제한 | — | — | **범위 밖** — DS_Communication 책임 |
 
 ## 5. 잔존 제약 · 제안 (금지된 변경이 필요해 이번에 고치지 않은 것)
@@ -72,16 +72,18 @@ tags: [review, hardening, commercial-readiness]
 | ADR-0006 와이어 스키마 진화 미지원 | 필드 추가·제거·순서 변경 시 피어가 프레임을 재해석 | `DeserializeExact`(선택), 타입·구성 단위 ClassId 대조(KI-53), 배포 시 버전·재생성 동시 롤링 | **와이어 포맷 변경**(최대 리스크로 문서화됨) |
 | KI-10 생성기 증분 CPU | 편집마다 생성기 재실행(IDE 체감) | 없음(측정 후 연기) | 생성기 파이프라인 재설계 — goal 범위 밖으로 확정 |
 | `System.Buffers`/`System.Memory` 중복 의존 | Unity 측 DLL 중복 참조 위험 | 컴파일에는 미사용(`netstandard 2.1.0.0` 만 참조) | **의존성 변경** — 금지 범위 |
-| 통화 완결성 등 나머지 잔존 항목 | 아래 §6 및 `final-cumulative.md` 참조 | — | — |
+| 테스트 하네스 3벌 복제(`NestingDepthTests`·`ReceiveSideRegistrationTests`·`GeneratorDiagnosticTests`) | 참조 집합·드라이버 옵션이 바뀌면 3곳을 함께 고쳐야 하고, 한 곳만 고치면 조용히 갈라진다 | 세 벌 모두 이제 생성기 진단 0·생성 컴파일 오류 0을 단언하므로 갈라져도 테스트가 실패한다(2026-11-10 보강) | 공용 internal 헬퍼로 통합 — 제품 결함이 아니라 구조 부채 |
 
 ### 6. 미검증 항목 (상용 배포 전 반드시 실측)
 
-- **실제 Unity 에디터 로드**: 생성기(`Microsoft.CodeAnalysis.CSharp 4.3.0` 기준)가 대상 Unity 내장 Roslyn 에서 로드되는지.
-- **IL2CPP 빌드와 모듈 이니셜라이저**: Mono·IL2CPP 가 `<Module>..cctor`(C# 9 모듈 이니셜라이저)를 실행하는지, `RuntimeHelpers.RunModuleConstructor`(KI-54 의 회복 경로)가 두 런타임에서 동작하는지. 실행되지 않으면 수신 디스패치가 미등록 상태로 남는다 — `RegisterAssembly` 가 그 방어선이므로 이 API 의 실효성 확인이 특히 중요하다.
-- **IL2CPP Managed Stripping(High)**: 제네릭 구성의 리플렉션 전용 경로(`GetMethods`/`CreateDelegate`)와 값 타입 구성 AOT 인스턴싱.
-- **Core netstandard2.1 바이너리 실행**: 테스트는 Core net6.0 자산을 로드한다(폴백 프로필 생성 코드만 netstandard2.1).
-- **ARM 메모리 모델(KI-39)**: 추론만 있고 실측 없음.
-- **net6.0/net7.0 소비자 빌드**: KI-50 은 "생성 텍스트에 `SetCount` 부재"로 고정했고 실제 TFM 빌드는 미실시.
+| 항목 | 영향 | 현재 완화책 | 필요한 검증 |
+| --- | --- | --- | --- |
+| 실제 Unity 에디터에서의 생성기 로드 | 로드에 실패하면 생성 코드가 아예 없어 컴파일 불가 — 이 라이브러리의 존재 이유가 무너진다 | 생성기 어셈블리가 `Microsoft.CodeAnalysis.CSharp 4.3.0` 기준이고 저장소 빌드·테스트가 그 참조로 성립한다(`Source/MessageProtocol.CodeGenerator/MessageProtocol.CodeGenerator.csproj`). Unity 내장 Roslyn 버전 호환은 코드로 확인 불가 | Unity 6 프로젝트에 패키지를 넣고 `MessageCodeGenerator` 로드·생성 성공을 에디터 로그로 확인 |
+| IL2CPP·Mono 의 모듈 이니셜라이저 실행 | `<Module>..cctor`(C# 9 `[ModuleInitializer]`)가 실행되지 않으면 수신 디스패치가 미등록 상태로 남아 첫 패킷이 실패한다 | 등록이 지연 실행되는 환경을 위해 `MessageSerializer.RegisterAssembly(Assembly)`(KI-54)를 추가했고, 미등록 예외 메시지가 회복 절차를 안내한다 | IL2CPP 빌드에서 `RegisterAssembly` 호출 후 object 디스패치 수신이 동작하는지 실측. `RuntimeHelpers.RunModuleConstructor` 가 두 런타임에서 동작하는지도 함께 |
+| IL2CPP Managed Stripping(High) | 제네릭 구성의 리플렉션 전용 경로(`GetMethods`/`CreateDelegate`)와 값 타입 AOT 인스턴싱이 잘리면 런타임 등록이 실패한다 | `link.xml` 보존 안내를 문서화하지 않은 상태 — 스트리핑 강도가 낮은 설정에서는 문제 없음 | High 스트리핑 빌드에서 제네릭 구성 왕복 실측 |
+| Core netstandard2.1 바이너리 실행 | 테스트는 Core **net6.0** 자산을 로드한다. netstandard2.1 자산 자체의 실행은 미검증 | 폴백 **생성 코드**는 `NetStandardFallbackTests` 로 실행 검증했고, Core 의 netstandard2.1 표면은 net6.0 과 같은 소스다 | netstandard2.1 단독 소비자(Unity)에서 왕복 실측 |
+| ARM 메모리 모델(KI-39) | 약한 메모리 순서에서 풀 회수·캐시 게시가 이론적으로 경쟁할 수 있다 | `Interlocked`/`Volatile` 로 게시하고 x64 에서 스트레스 테스트 통과 | ARM64 실기 회귀 |
+| net6.0/net7.0 소비자 빌드 | KI-50 은 "생성 텍스트에 `SetCount` 부재"로만 고정했고 실제 TFM 빌드는 미실시 | `TryEmit(hasAsSpan:true, hasSetCount:false)` 프로필로 그 TFM 의 표면을 흉내 내 생성·컴파일한다 | net6.0/net7.0 대상 프로젝트에서 생성 코드 빌드 |
 
 ## 7. 게이트 결과
 

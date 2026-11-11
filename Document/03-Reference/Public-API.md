@@ -83,7 +83,7 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 
 예외 계약: 등록(`RegisterHasIdMessage`·`RegisterGenericConstruction` 등)은 **캐시를 채우기 전에** 거부 조건(타입 중복·generic 플래그 오용·와이어 id 중복·HasId id 의 NonId 플래그)을 검증한다 — 거부되면 `InvalidOperationException` 이고 캐시는 오염되지 않는다(KI-11). 미등록·계약 미구현 타입의 `Serialize<T>`·`Deserialize<T>` 는 필요한 멤버를 안내하는 `InvalidOperationException` 을 던진다 — CLR 이 타입별로 영구 캐싱하는 `TypeInitializationException` 이 아니며, 등록 전에 캐시를 먼저 건드렸더라도 이후 델리게이트 등록(`RegisterHasIdMessage<T>(…)`, `RegisterNonIdMessage<T>(…)`)으로 복구된다. 리플렉션 등록 경로(`RegisterHasIdMessage<T>()`·`RegisterNonIdMessage<T>()`·`RegisterGenericConstruction<T>`)는 직렬화 델리게이트 부재를 나중 NRE 가 아니라 **등록 시점**에 같은 예외로 알린다. 백레퍼런스 판독은 컨텍스트가 복원한 인스턴스가 멤버 정적 타입과 호환되는지 검사해, 베이스 타입 멤버로 먼저 기록된 인스턴스를 파생 타입 멤버가 읽는 조합에서 블라인드 `InvalidCastException` 대신 원인과 해법을 안내하는 `InvalidDataException` 을 던진다(KI-34).
 
-진단 계약(생성기, 하위 호환 추가): `MSGPROT019` — 메시지 타입 또는 컨테이닝 타입이 `private`·`protected` 라 모듈 수준 `[ModuleInitializer]` 를 방출할 수 없음(그대로 두면 사용자가 고칠 수 없는 CS8814). `internal`·`public`·`protected internal` 은 허용. `MSGPROT020` — 사용자 멤버 이름이 생성 멤버(`MessageId`·`Initialize`·`Serialize`·`Deserialize`·`__` 접두 헬퍼)와 충돌. `ref struct` 메시지는 기존 `MSGPROT010` 사유에 추가됐다. 키워드 식별자 멤버(`@event`)는 생성 코드에서 verbatim `@` 로 방출된다.
+진단 계약(생성기, 하위 호환 추가): `MSGPROT019` — 메시지 타입 또는 컨테이닝 타입이 `private`·`protected` 라 모듈 수준 `[ModuleInitializer]` 를 방출할 수 없음(그대로 두면 사용자가 고칠 수 없는 CS8814). `internal`·`public`·`protected internal` 은 허용. `MSGPROT020` — 사용자 멤버 이름이 생성 멤버(`MessageId`·`Initialize`·`Serialize`·`Deserialize`·4개 헬퍼 접두 `__WritePayload_`·`__PopulatePayload_`·`__ReadPayload_`·`__CreateInstance_`)와 시그니처까지 충돌. 일반 `__` 이름(`__version` 등)은 예약이 아니다. `ref struct` 메시지는 기존 `MSGPROT010` 사유에 추가됐다. 키워드 식별자 멤버(`@event`)는 생성 코드에서 verbatim `@` 로 방출된다.
 
 ## 죽은 API 감사 (2026-09-08)
 
