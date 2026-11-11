@@ -172,7 +172,7 @@ namespace MessageProtocol.Serialize
 
         /// <summary>
         /// Builds the "not registered" failure for a frame that no dispatch entry matches. The receive side has no lazy fallback
-        /// (the send side recovers through <see cref="RegisterType"/>): the tables are filled only by the generated
+        /// (the send side recovers through <see cref="RegisterType"/>): the tables are filled by the generated
         /// <c>[ModuleInitializer]</c>, and the CLR runs a module initializer lazily - just before the first method execution or static
         /// field access in that assembly, not when the assembly is loaded. A receive-only process that never executes a protocol-assembly
         /// member (for example one that only takes <c>typeof</c> of protocol types to build its handler table) therefore meets its first
@@ -194,7 +194,7 @@ namespace MessageProtocol.Serialize
             return new KeyNotFoundException(
                 $"{key} (wire header 0x{headerByte:X2} = flags {flags} (0x{(byte)flags:X2}), category {MessageWireFormat.GetCategory(headerByte)}; " +
                 $"wire MessageId 0x{messageId:X8}" + (generic ? $", wire ClassId 0x{classId:X6}" : string.Empty) + "). " +
-                "The dispatch tables are filled only by the protocol assembly's generated [ModuleInitializer], and the CLR runs that initializer lazily - " +
+                "The dispatch tables are filled by the protocol assembly's generated [ModuleInitializer] (or by an explicit RegisterType / RegisterHasIdMessage / RegisterGenericConstruction call), and the CLR runs that initializer lazily - " +
                 "just before the first method execution or static field access in that assembly, not when the assembly is loaded. A receive-only process that " +
                 "never executes a protocol-assembly member (for example one that only uses typeof to build its handler table) therefore reaches its first frame " +
                 $"with an empty table. Call MessageSerializer.{nameof(RegisterAssembly)} with the protocol assembly at startup " +

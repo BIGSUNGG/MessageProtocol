@@ -3,7 +3,7 @@ project: DS_MessageProtocol
 type: architecture
 status: approved
 tags: [feature-spec, rewrite, parity]
-updated: 2026-09-13
+updated: 2026-11-10
 ---
 
 # Feature Spec — 재작성 프로젝트 지원 기능
@@ -63,6 +63,8 @@ updated: 2026-09-13
 와이어 페이로드 **멤버 순서**는 베이스 체인을 루트 쪽부터 내려온 선언 순서이며, 파생이 같은 이름으로 그림자 제거한 멤버는 **베이스의 위치를 유지한 채 파생 심볼(타입)로 기록**된다 — `TypeMetadata.GetWireMembers` 단일 구현을 이미터·그래프가 공유한다. 순서는 송수신 와이어 호환의 일부이므로 `Dictionary` 열거 같은 BCL 구현 세부에 의존하지 않는다(Known-Issues KI-4).
 
 컬렉션 길이·개수 접두사는 할당 전에 남은 버퍼와 검증한다 — 고정 크기 요소는 `길이×요소크기 ≤ Remaining` 정확 검증, 그 밖의 요소는 `개수×요소최소와이어 ≤ Remaining` 상한 검증, 초과 시 `EndOfStreamException` (손상·악성 패킷의 거대 할당 차단). 요소 최소 와이어는 `GetMinimumElementWireSize` 가 타입별로 계산한다 — 고정 프리미티브는 그 크기(`decimal` 16, `bool` 1), `string`·배열·`List`/`IList` 는 길이 접두사 4, 그래프 안 참조형은 참조 태그 1, 값 타입은 와이어 멤버 최소 크기의 합(순환 가지는 0 기여, 최종 1 클램프). 반드시 **하한**이어야 하며 과대 추정은 합법 프레임 거부이므로 확신 없는 타입은 1로 둔다(Known-Issues KI-48).
+
+bool 와이어 1바이트는 0·1 만 허용한다 — 그 밖의 값은 `InvalidDataException` 거부(Known-Issues KI-46).
 
 decimal 와이어 16바이트는 재해석 전에 flags 를 검증한다 — 스케일 >28 또는 예약 비트 존재 시 `InvalidDataException` 거부 (무효 스케일의 런타임 내부 크래시 경로 차단).
 

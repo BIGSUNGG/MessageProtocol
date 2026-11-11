@@ -3,7 +3,7 @@ project: DS_MessageProtocol
 type: improve
 status: stable
 tags: [review, commercial-readiness, wire-compat]
-updated: 2026-09-14
+updated: 2026-11-10
 ---
 
 # 상용화 적합성 검토 (2026-09-08, v2.3.9 기준; 2026-09-09 개선 패스 반영; **2026-09-13 v3.0.0 재검증**; **2026-09-14 v3.1.0 재검증**; **2026-09-14 v3.2.0 §4 Unity 생성기 제약 해소**)

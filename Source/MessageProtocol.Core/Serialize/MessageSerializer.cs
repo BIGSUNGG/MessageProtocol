@@ -267,8 +267,10 @@ namespace MessageProtocol.Serialize
         /// registration of the same types would fail with "already registered".
         /// </para>
         /// <para>
-        /// An exception thrown by the module initializer (for example a MessageId conflict between two protocol assemblies) propagates
-        /// unchanged, with its original stack trace: no catch/rethrow layer is inserted, so the cause is never replaced by a wrapper.
+        /// This method adds no catch/rethrow layer of its own, but the CLR still wraps an exception that escapes the module
+        /// constructor: a failing registration (for example a MessageId conflict between two protocol assemblies) surfaces as
+        /// <see cref="TypeInitializationException"/> with the original exception as <see cref="Exception.InnerException"/> - the same
+        /// shape the lazy module-initializer path produces (Known-Issues KI-27). Inspect the inner exception for the real cause.
         /// </para>
         /// </remarks>
         /// <param name="assembly">Assembly whose module initializer should run - typically the generated protocol assembly.</param>

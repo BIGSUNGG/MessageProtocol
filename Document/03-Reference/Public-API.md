@@ -3,7 +3,7 @@ project: DS_MessageProtocol
 type: reference
 status: stable
 tags: [api]
-updated: 2026-09-11
+updated: 2026-11-10
 ---
 
 # Public API

@@ -107,6 +107,31 @@ public class ReceiveSideRegistrationTests
         Assert.Equal(21, (int)decodedAgain.GetType().GetProperty("Value")!.GetValue(decodedAgain)!);
     }
 
+    [Fact]
+    public void a_throwing_module_initializer_surfaces_as_type_initialization_exception()
+    {
+        // Documented contract check: RegisterAssembly adds no catch/rethrow layer of its own, but the CLR still wraps an
+        // exception escaping <Module>..cctor in TypeInitializationException with the original as InnerException - the same
+        // shape Known-Issues KI-27 recorded for the lazy module-initializer path. A consumer catching a specific type must
+        // therefore inspect the inner exception, and the documentation has to say so rather than promise the raw exception.
+        byte[] image = EmitProtocolAssembly("""
+            namespace ProbeNs
+            {
+                internal static class ThrowingInitializer
+                {
+                    [System.Runtime.CompilerServices.ModuleInitializer]
+                    internal static void Initialize() => throw new System.InvalidOperationException("probe-boom");
+                }
+            }
+            """);
+
+        var assembly = Assembly.Load(image);
+        var thrown = Assert.Throws<TypeInitializationException>(() => MessageSerializer.RegisterAssembly(assembly));
+        var inner = Assert.IsType<InvalidOperationException>(thrown.InnerException);
+        Assert.Equal("probe-boom", inner.Message);
+        Assert.Contains("<Module>", thrown.Message);
+    }
+
     /// <summary>
     /// Compiles <paramref name="source"/> with the generator into an in-memory assembly image (emit only, no load). Mirrors the
     /// harness used by <see cref="GeneratorDiagnosticTests"/> (TPA references + the runtime assembly): the emitted assembly binds to

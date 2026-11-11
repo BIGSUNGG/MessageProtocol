@@ -3,7 +3,7 @@ project: DS_MessageProtocol
 type: troubleshoot
 status: draft
 tags: [known-issues, generator, runtime]
-updated: 2026-09-14
+updated: 2026-11-10
 ---
 
 # Known Issues
@@ -445,7 +445,7 @@ KI-8(카테고리 마스킹) 실험이 드러낸 더 넓은 사각지대다. `[S
 
 ### KI-54. 수신 측 object 디스패치에 등록 회복 경로가 없음 → 첫 패킷이 KeyNotFound (해결)
 
-**상태: 해결 (2026-11-10, 상용화 하드닝 재검토).** `Deserialize(byte[])` 계열은 `_readerDispatch` 테이블을 조회만 하고, 그 테이블은 생성된 `[ModuleInitializer]` 가 채운다. 그런데 CLR 은 모듈 이니셜라이저를 **그 모듈의 첫 메서드 실행/첫 정적 필드 접근 직전**에 실행하므로(어셈블리 로드 시점이 아니다), 프로토콜 DLL 과 서버 DLL 을 분리한 표준 구성에서 서버가 프로토콜 어셈블리의 멤버를 한 번도 실행하지 않으면 — 예: 핸들러 표를 `typeof(...)` 로만 구성 — **첫 클라이언트 프레임이 `KeyNotFoundException`** 으로 실패한다. 송신 측에는 지연 `RegisterType` 대체 경로가 있었지만 수신 측에는 없었고, 실패 메시지도 타입이 실제로 존재한다는 단서를 주지 않았다. 수정: 하위 호환 공개 API **`MessageSerializer.RegisterAssembly(Assembly)`** 추가 — `RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle)` 로 해당 어셈블리의 모듈 이니셜라이저를 즉시 실행한다(멱등, null 검증, 등록 예외는 그대로 전파). netstandard2.1·net6.0 참조 어셈블리에 `RunModuleConstructor(ModuleHandle)` 이 모두 존재함을 확인해 TFM 조건은 불필요하다. 아울러 미등록 예외 메시지를 16진 와이어 ID·flags·category 분해와 "모듈 이니셜라이저가 아직 실행되지 않았을 수 있다 — `RegisterAssembly`" 안내로 확장했다(**예외 타입은 `KeyNotFoundException` 유지** — 기존 계약 불변). 문서: README Cautions(수신 전용 프로세스 준비 절차) · Public-API · SKILL 의 "registers … at first load" 문구를 "at first use, not at assembly load" 로 정정. 회귀 테스트 3개: `ReceiveSideRegistrationTests` — 미등록 메시지에 `RegisterAssembly`·flags·category·16진 id 안내 / 미등록 제네릭 쌍에 MessageId·ClassId 안내 / 메모리에서 방출한 프로토콜 어셈블리를 `Assembly.Load` 한 뒤 `RegisterAssembly` 로 모듈 이니셜라이저를 돌려 손수 조립한 프레임이 복원되고 두 번째 호출이 멱등. 테스트 361→368.
+**상태: 해결 (2026-11-10, 상용화 하드닝 재검토).** `Deserialize(byte[])` 계열은 `_readerDispatch` 테이블을 조회만 하고, 그 테이블은 생성된 `[ModuleInitializer]` 가 채운다. 그런데 CLR 은 모듈 이니셜라이저를 **그 모듈의 첫 메서드 실행/첫 정적 필드 접근 직전**에 실행하므로(어셈블리 로드 시점이 아니다), 프로토콜 DLL 과 서버 DLL 을 분리한 표준 구성에서 서버가 프로토콜 어셈블리의 멤버를 한 번도 실행하지 않으면 — 예: 핸들러 표를 `typeof(...)` 로만 구성 — **첫 클라이언트 프레임이 `KeyNotFoundException`** 으로 실패한다. 송신 측에는 지연 `RegisterType` 대체 경로가 있었지만 수신 측에는 없었고, 실패 메시지도 타입이 실제로 존재한다는 단서를 주지 않았다. 수정: 하위 호환 공개 API **`MessageSerializer.RegisterAssembly(Assembly)`** 추가 — `RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle)` 로 해당 어셈블리의 모듈 이니셜라이저를 즉시 실행한다(멱등, null 검증, 등록 예외는 그대로 전파). netstandard2.1·net6.0 참조 어셈블리에 `RunModuleConstructor(ModuleHandle)` 이 모두 존재함을 확인해 TFM 조건은 불필요하다. 아울러 미등록 예외 메시지를 16진 와이어 ID·flags·category 분해와 "모듈 이니셜라이저가 아직 실행되지 않았을 수 있다 — `RegisterAssembly`" 안내로 확장했다(**예외 타입은 `KeyNotFoundException` 유지** — 기존 계약 불변). 문서: README Cautions(수신 전용 프로세스 준비 절차) · Public-API · SKILL 의 "registers … at first load" 문구를 "at first use, not at assembly load" 로 정정. 회귀 테스트 4개: `ReceiveSideRegistrationTests` — 미등록 메시지에 `RegisterAssembly`·flags·category·16진 id 안내 / 미등록 제네릭 쌍에 MessageId·ClassId 안내 / 메모리에서 방출한 프로토콜 어셈블리를 `Assembly.Load` 한 뒤 `RegisterAssembly` 로 모듈 이니셜라이저를 돌려 손수 조립한 프레임이 복원되고 두 번째 호출이 멱등 / **던지는 모듈 이니셜라이저는 `TypeInitializationException`(내부 예외에 원인)으로 표면화**됨을 실측 고정 — 라이브러리가 래퍼를 추가하는 것은 아니지만 CLR 의 `<Module>..cctor` 래핑은 피할 수 없으므로 `RegisterAssembly` 의 XML doc·Public-API 문구를 "원본 예외 그대로 전파"에서 "내부 예외를 확인하라"로 정정했다(KI-27 의 지연 경로 기록과 동일한 형태). 테스트 361→368.
 
 ## 관련
 
