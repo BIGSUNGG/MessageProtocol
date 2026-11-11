@@ -6,11 +6,11 @@ tags: [review, hardening, commercial-readiness]
 
 # Commercial Server Hardening Review (2026-11-10)
 
-기준 커밋 `a9f343d`(3.2.1) → 마지막 Source/·Test/ 변경 커밋 `d80a329`(이후 커밋은 문서 전용). 목적: **상용 Unity 게임 서버**(서버 = .NET 8/9, 클라이언트 = Unity · netstandard2.1 · IL2CPP, 불신 클라이언트가 보낸 바이트를 서버가 역직렬화)에서 써도 문제가 없는지 보안·속도·구조 3차원으로 전수 검토하고, 실사용 장애 시나리오의 테스트 공백을 메우는 것. 와이어 포맷·비호환 공개 API·의존성·버전은 불변 유지했다.
+기준 커밋 `a9f343d`(3.2.1) → 마지막 Source/·Test/ 변경 커밋 `2ef74c7`(이후 커밋은 문서 전용). 목적: **상용 Unity 게임 서버**(서버 = .NET 8/9, 클라이언트 = Unity · netstandard2.1 · IL2CPP, 불신 클라이언트가 보낸 바이트를 서버가 역직렬화)에서 써도 문제가 없는지 보안·속도·구조 3차원으로 전수 검토하고, 실사용 장애 시나리오의 테스트 공백을 메우는 것. 와이어 포맷·비호환 공개 API·의존성·버전은 불변 유지했다.
 
 ## 1. 영역 × 차원 최종 판정
 
-검토자: `opencode-go/deepseek-v4.1-flash` reviewer 서브에이전트(review-until-clean 절차, review-structure/security/performance 기준). 각 칸의 근거 파일은 `artifacts/review/final-cumulative.md`(누적 diff `a9f343d..d80a329` 최종 리뷰, 판정 `APPROVE`, MAJOR 0)이며, 영역별 선행 라운드 원문은 1차 감사 4건(`phase1-core.md`·`phase1-generator.md`·`phase1-generated.md`·`phase1-tests.md`)과 아래 §2 라운드 기록에 있다.
+검토자: `opencode-go/deepseek-v4.1-flash` reviewer 서브에이전트(review-until-clean 절차, review-structure/security/performance 기준). 각 칸의 근거 파일은 `artifacts/review/final-cumulative.md`(누적 diff `a9f343d..2ef74c7` 최종 리뷰 — 판정줄 `CLEAN`, 12칸 전부 CLEAN, MAJOR 0)이며, 1차 리비전(`d80a329`) 판정 원문은 `artifacts/review/final-cumulative-d80a329.md`. 영역별 선행 라운드 원문은 1차 감사 4건(`phase1-core.md`·`phase1-generator.md`·`phase1-generated.md`·`phase1-tests.md`)과 아래 §2 라운드 기록에 있다.
 
 | 영역 | 구조 | 보안 | 속도 | 근거 파일 |
 | --- | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ tags: [review, hardening, commercial-readiness]
 | CodeGenerator | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative.md` |
 | 방출 생성 코드 | CLEAN | CLEAN | CLEAN | `artifacts/review/final-cumulative.md` |
 
-검토 리비전: `d80a329`(마지막 Source/·Test/ 변경 커밋). 누적 diff `a9f343d..d80a329`, 38 files, +2242/−79. 이후 커밋은 문서·`.gitignore` 전용이라 코드 상태가 같다.
+검토 리비전: `2ef74c7`(마지막 Source/·Test/ 변경 커밋). 누적 diff `a9f343d..2ef74c7`, 39 files, +2378/−79. 게이트 영수증 원문은 `artifacts/gates/run.log`(같은 리비전에서 `-t:Rebuild` 재실행 포함).
 
 ## 2. 라운드 기록
 
@@ -29,7 +29,9 @@ tags: [review, hardening, commercial-readiness]
 | 영역 A 1~3차 | Core + 패키징 | ISSUES(권장 4 → MAJOR 1) | 등록 시점 문구·예외 계약·문서 목록·frontmatter 교정 |
 | 영역 B 1차 | CodeGenerator | ISSUES(MAJOR 1) | `MSGPROT020` 과잉 예약(`__` 전체 → 4개 접두)·arity·메모이제이션 교정 |
 | 영역 B/C/D 최종 | 9칸 | B 구조 ISSUES(권장 3), C·D 6칸 CLEAN | ref-kind 판정 교정 + 주석 정합 |
-| 최종 누적 | 12칸 | **12칸 CLEAN, MAJOR 0, APPROVE** | 문서 수치·`.gitignore` 위생 정리 |
+| 최종 누적 1차 (`d80a329`) | 12칸 | ISSUES(12칸 CLEAN, MAJOR 0) — 영역 밖 권장 3건 | `.gitignore` 복귀, 테스트 수 정리, 하네스 진단 단언 |
+| 최종 누적 2차 (`9a0c59a`) | 12칸 | **CLEAN** | AD0001 가드 반영 |
+| 최종 누적 3차 (`2ef74c7`) | 12칸 | **CLEAN, 12칸 전부 CLEAN, MAJOR 0** | 동일 리비전 게이트 재실행·문서 수치 확정 |
 
 ## 3. 이번에 고친 결함
 
@@ -72,7 +74,7 @@ tags: [review, hardening, commercial-readiness]
 | ADR-0006 와이어 스키마 진화 미지원 | 필드 추가·제거·순서 변경 시 피어가 프레임을 재해석 | `DeserializeExact`(선택), 타입·구성 단위 ClassId 대조(KI-53), 배포 시 버전·재생성 동시 롤링 | **와이어 포맷 변경**(최대 리스크로 문서화됨) |
 | KI-10 생성기 증분 CPU | 편집마다 생성기 재실행(IDE 체감) | 없음(측정 후 연기) | 생성기 파이프라인 재설계 — goal 범위 밖으로 확정 |
 | `System.Buffers`/`System.Memory` 중복 의존 | Unity 측 DLL 중복 참조 위험 | 컴파일에는 미사용(`netstandard 2.1.0.0` 만 참조) | **의존성 변경** — 금지 범위 |
-| 테스트 하네스 3벌 복제(`NestingDepthTests`·`ReceiveSideRegistrationTests`·`GeneratorDiagnosticTests`) | 참조 집합·드라이버 옵션이 바뀌면 3곳을 함께 고쳐야 하고, 한 곳만 고치면 조용히 갈라진다 | 세 벌 모두 이제 생성기 진단 0·생성 컴파일 오류 0을 단언하므로 갈라져도 테스트가 실패한다(2026-11-10 보강) | 공용 internal 헬퍼로 통합 — 제품 결함이 아니라 구조 부채 |
+| 테스트 하네스 3벌 복제(`NestingDepthTests`·`ReceiveSideRegistrationTests`·`GeneratorDiagnosticTests`) | 참조 집합·드라이버 옵션이 바뀌면 3곳을 함께 고쳐야 하고, 한 곳만 고치면 조용히 갈라진다 | 세 벌 모두 이제 생성기 진단 0·생성 컴파일 오류 0·`AD0001` 부재를 단언하므로 갈라져도 테스트가 실패한다(2026-11-10 보강). `AD0001` 가드는 하네스 2곳에 개별 단언으로 들어가 호출지 단언과 3벌 공존 | 공용 internal 헬퍼로 통합하고 `AD0001` 가드를 그 헬퍼 1곳으로 올린다 — 제품 결함이 아니라 구조 부채 |
 
 ### 6. 미검증 항목 (상용 배포 전 반드시 실측)
 
@@ -89,10 +91,11 @@ tags: [review, hardening, commercial-readiness]
 
 | 게이트 | 결과 |
 | --- | --- |
-| `dotnet build MessageProtocol.sln -c Release` | 오류 0, 경고 8(기존 4종 ×2 TFM, 테스트 프로젝트 한정) |
+| `dotnet build MessageProtocol.sln -c Release -t:Rebuild` | 오류 0, 경고 8(기존 종류 — CS8619 6 + 2, 테스트 프로젝트 한정) |
 | `dotnet test MessageProtocol.sln -c Release` | net8.0 370/370, net9.0 370/370 (기준선 332) |
 | `dotnet run --project Sandbox/MessageProtocol.Sandbox -c Release` | 종료 코드 0 (ALL SCENARIOS PASSED) |
 | 버전 | `Source/Directory.Build.props` = 3.2.1 유지 |
+| 게이트 영수증 | `artifacts/gates/run.log` — 위 명령 5종의 원문 출력을 리비전과 함께 보관 |
 | Legacy/ | 변경 0 |
 | 의존성 | csproj·props PackageReference 추가·제거 0 |
 | 와이어 기대값 | 기존 테스트의 와이어 바이트 기대값 변경 0 |

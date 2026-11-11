@@ -2,6 +2,13 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-10 (8) (상용 서버 하드닝 — 최종 판정 CLEAN·게이트 영수증)
+
+- 최종 누적 리뷰를 소스·테스트 마지막 리비전 `2ef74c7`(`a9f343d..2ef74c7`, 39 files +2378/−79)으로 재실행해 **판정줄 `CLEAN`, 12칸 전부 CLEAN, MAJOR 0** 을 받고 원문을 `artifacts/review/final-cumulative.md` 에 저장(1차 리비전 원문은 `final-cumulative-d80a329.md`).
+- 게이트 영수증 `artifacts/gates/run.log` 신설: 같은 리비전에서 `dotnet build -t:Rebuild`(오류 0·경고 8)·`dotnet test`(net8.0·net9.0 각 370/370)·Sandbox(exit 0)·`git status`·`git diff --stat` 원문을 보관.
+- Roslyn 하네스 2곳이 버리던 생성기 진단을 단언하게 보강(생성기 오류 0·생성 컴파일 오류 0·`AD0001` 부재) — 생성기가 죽어도 텍스트 단언이 다른 이유로 통과하던 구멍.
+- 하드닝 기록 문서의 검토 리비전·파일 증분·경고 수를 실제 리비전 값으로 확정.
+
 ## 2026-11-10 (7) (상용 서버 하드닝 — 리뷰 기록·잔존 정리)
 
 - 리뷰 기록 문서 신설: [[../04-Improvements/Commercial-Server-Hardening-Review|Commercial Server Hardening Review (2026-11-10)]] — 영역(Core·패키징·CodeGenerator·방출 생성 코드) × 차원(구조·보안·속도) 12칸 최종 CLEAN 표, 라운드 기록, 실사용 장애 시나리오 9행, 잔존·미검증 목록, 게이트 결과.
