@@ -417,7 +417,16 @@ public class NestingDepthTests
         // methods or type names that clash with this assembly's contracts.
         var driver = CSharpGeneratorDriver.Create(
             new generator::MessageProtocol.CodeGenerator.MessageCodeGenerator().AsSourceGenerator());
-        driver = (CSharpGeneratorDriver)driver.RunGeneratorsAndUpdateCompilation(compilation, out _, out _);
+        driver = (CSharpGeneratorDriver)driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var generatorDiagnostics);
+
+        // The text assertions below only mean something if the generator actually ran clean and its output compiles: a
+        // swallowed AD0001 or a generated compile error would let "the emitted text lacks X" pass for the wrong reason.
+        var generatorErrors = generatorDiagnostics.Where(static d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.True(generatorErrors.Length == 0, string.Join(Environment.NewLine, generatorErrors.Select(static d => d.ToString())));
+
+        var compileErrors = updated.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.True(compileErrors.Length == 0, string.Join(Environment.NewLine, compileErrors.Select(static d => d.ToString())));
+
         return string.Concat(
             driver.GetRunResult().Results.SelectMany(static result => result.GeneratedSources).Select(static generated => generated.SourceText.ToString()));
     }
