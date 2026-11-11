@@ -161,6 +161,7 @@ public class ReceiveSideRegistrationTests
         driver = (CSharpGeneratorDriver)driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var generatorDiagnostics);
 
         // A generator crash (AD0001) leaves the compilation unchanged, so the error check below would pass vacuously.
+        Assert.DoesNotContain(generatorDiagnostics, d => d.Id == "AD0001");
         var generatorErrors = generatorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
         Assert.True(generatorErrors.Length == 0, string.Join(Environment.NewLine, generatorErrors.Select(d => d.ToString())));
 

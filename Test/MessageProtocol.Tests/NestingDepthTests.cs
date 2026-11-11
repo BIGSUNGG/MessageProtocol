@@ -421,6 +421,9 @@ public class NestingDepthTests
 
         // The text assertions below only mean something if the generator actually ran clean and its output compiles: a
         // swallowed AD0001 or a generated compile error would let "the emitted text lacks X" pass for the wrong reason.
+        // A generator crash surfaces as AD0001, which Roslyn reports as a *Warning*, so the severity filter below
+        // would miss it; check the id explicitly as well.
+        Assert.DoesNotContain(generatorDiagnostics, static d => d.Id == "AD0001");
         var generatorErrors = generatorDiagnostics.Where(static d => d.Severity == DiagnosticSeverity.Error).ToArray();
         Assert.True(generatorErrors.Length == 0, string.Join(Environment.NewLine, generatorErrors.Select(static d => d.ToString())));
 
