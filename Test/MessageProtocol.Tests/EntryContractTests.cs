@@ -1,4 +1,3 @@
-using System;
 using MessageProtocol;
 using MessageProtocol.Serialize;
 using MessageProtocol.Tests.Fixtures;

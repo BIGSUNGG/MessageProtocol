@@ -25,7 +25,7 @@ tags: [review, reaudit, hardening]
 
 | # | 지적 | 판정 | 근거 | 조치 |
 | --- | --- | --- | --- | --- |
-| 1 | 생성 래퍼가 컨테이닝 타입의 `static`/`readonly`/`ref` 수식어를 재방출하지 않아 소비자 빌드가 깨진다 (`ContainingTypeMetadata.cs:44-48`, `Define.cs:25`) | **거짓 양성** | C# 은 partial 선언 간 `static`·`readonly` 생략을 허용한다. 실측: `static partial class`·`partial record struct`·`readonly partial struct` 호스트 3형태 모두 `compileErrors` 0 | 컴파일로 반증. 이 형태가 계속 동작하도록 `[Theory] message_inside_an_unusual_host_shape_still_compiles` 3케이스로 고정(`GeneratorDiagnosticTests.cs`) |
+| 1 | 생성 래퍼가 컨테이닝 타입의 `static`/`readonly`/`ref` 수식어를 재방출하지 않아 소비자 빌드가 깨진다 (`ContainingTypeMetadata.cs:44-48`, `Define.cs:25`) | **거짓 양성** | C# 은 partial 선언 간 `static`·`readonly`·`ref` 생략을 허용한다. 실측: 지적문이 든 수식어를 모두 포함한 4형태(`static partial class`·`partial record struct`·`readonly partial struct`·`ref partial struct`)에서 `compileErrors` 0 | 컴파일로 반증. 이 형태가 계속 동작하도록 `[Theory] message_inside_an_unusual_host_shape_still_compiles` 3케이스로 고정(`GeneratorDiagnosticTests.cs`) |
 | 2 | 생성 `Deserialize(byte[])` 가 빈 입력을 `EndOfStreamException` 으로, 라이브러리 진입점은 `ArgumentException` 으로 분류 (`Method.cs:184-189`) | **실결함 — 수정** | 동일 입력·동일 의미의 두 공개 경로가 다른 예외 타입 → 서버 예외 분류기가 "호출자 버그"와 "피어 프레임 손상"을 뒤바꾼다 | 생성 코드에 `data.Length == 0` 검사 추가. 회귀 3개(`EntryContractTests`), 이빨 확인(가드 제거 시 `Expected ArgumentException / Actual EndOfStreamException`). KI-56 |
 | 3 | `SanitizeHintName` 이 단사가 아니다 — `My_Msg` 와 `My＿Msg`(U+FF3F) 가 같은 힌트로 접혀 `AddSource` 중복 예외 → 그 컴파일의 생성 소스 전체 유실(AD0001) (`MessageCodeGenerator.cs:438-452`) | **실결함 — 잔존** | 치환 방식이라 화이트리스트 밖 문자를 모두 `_` 로 접는다. 전 메시지가 한 콜백에서 방출되므로 파급이 전량 | 이번에 고치지 않음(아래 §4) |
 | 4 | 컬렉션 판정이 `ToDisplayString()` 접두 비교와 `OriginalDefinition` 비교로 이중화 (`SerializationGraph.cs:90-92` ↔ `Member.cs:576`) | **잔존(강건성)** | 접두 일치는 "동등"보다 넓어, 표시 문자열만 같은 다른 타입에서 읽기 경로가 `List<T>` 를 대입하는 코드를 방출할 수 있다(현실 발생 낮음) | 이번에 고치지 않음(아래 §4) |
@@ -42,7 +42,7 @@ tags: [review, reaudit, hardening]
 
 | 항목 | 이유 | 후속 |
 | --- | --- | --- |
-| 3번 힌트 이름 단사성 | 힌트 이름 체계를 이스케이프 방식으로 바꾸면 생성 파일 이름이 전부 바뀌고, 캐리어 힌트(`__GenericConstructionRegistration_…`)와의 유일성 집합을 새로 설계해야 한다. 발동 조건이 전각 밑줄 같은 희귀 식별자라 우선순위가 낮고, 부분 수정은 오히려 다른 충돌을 만든다 | 힌트 이름을 단사 이스케이프로 바꾸고 메시지·캐리어 힌트를 하나의 사용 집합에서 검사. 회귀: `My_Msg` vs `My＿Msg` 에서 AD0001 부재 |
+| 3번 힌트 이름 단사성 | 힌트 이름 체계를 이스케이프 방식으로 바꾸면 생성 파일 이름이 전부 바뀌고, 캐리어 힌트(`__GenericConstructionRegistration_…`)와의 유일성 집합을 새로 설계해야 한다. 화이트리스트가 `char.IsLetterOrDigit` 이므로 전각 밑줄(U+FF3F)뿐 아니라 결합 문자(Mn)·형식 문자(Cf: ZWJ/ZWNJ)·연결 구두점(Pc)을 포함한 **비 NFC 식별자**가 접미 `_` 형제와 충돌한다. 발동 조건이 희귀하고, 부분 수정은 오히려 다른 충돌을 만든다 | 화이트리스트 밖 문자를 `_uXXXX_` 형태의 hex 이스케이프로 바꿔 ASCII 로 단사화하고, 메시지 힌트와 캐리어 힌트(`__GenericConstructionRegistration_…`)를 하나의 사용 집합에서 검사. 회귀: `My_Msg` vs `My＿Msg` 에서 AD0001 부재 단언 |
 | 4번 컬렉션 판정 이중화 | `AttributeReferences` 에 `List<>`/`IList<>` 심볼을 추가해 두 판정을 심볼 동일성으로 통일하는 변경은 생성기 전반의 타입 판정에 닿는다. 재감사에서 실제 오작동 사례를 만들지 못했으므로 근거 없이 건드리지 않는다 | 두 판정을 `SymbolEqualityComparer` 기반 단일 헬퍼로 통합 |
 | 5번 동시 읽기/Dispose 규약 | 문서 계약 문제이지 구현 결함이 아니다(동기화된 Dispose 계약은 성립). 문구를 고치려면 소유권 규약을 먼저 정해야 한다 | `PooledBuffer` 주석에 "Dispose 와 동시 읽기 금지(배타적 소유)" 명문화 |
 

@@ -2354,6 +2354,7 @@ public class GeneratorDiagnosticTests
     [InlineData("public static partial class Host")]
     [InlineData("public partial record struct Host")]
     [InlineData("internal readonly partial struct Host")]
+    [InlineData("public ref partial struct Host")]
     public void message_inside_an_unusual_host_shape_still_compiles(string hostDeclaration)
     {
         // The generated wrapper re-declares the containing type as `partial class|struct Name` and deliberately omits
