@@ -6,7 +6,7 @@
   -->
   <Target Name="EnsureMessageProtocolCodeGeneratorIsBuilt"
           BeforeTargets="CoreCompile"
-          Condition="'$(MSBuildProjectName)' != 'MessageProtocol.CodeGenerator'">
+          Condition="'$(MSBuildProjectName)' != 'MessageProtocol.CodeGenerator' and '$(DesignTimeBuild)' != 'true'">
     <MSBuild Projects="$(MSBuildThisFileDirectory)MessageProtocol.CodeGenerator\MessageProtocol.CodeGenerator.csproj"
              Targets="Build"
              BuildInParallel="false"

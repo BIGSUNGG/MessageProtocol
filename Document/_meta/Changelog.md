@@ -8,7 +8,7 @@
 - KI-55 해결: 병렬 빌드에서 생성기 DLL 이 소비 프로젝트의 `Csc` 보다 늦게 만들어지던 경쟁을 `Source/Directory.Build.targets` 의 직렬 선행 빌드 타깃으로 제거했다(재진입 전역 속성 누수는 `RemoveProperties` 로 차단). `-t:Rebuild` 4회 연속·clean+build 단발 3회 연속 0오류. 게이트에서 재시도를 없애 단발 성공만 인정한다.
 - KI-55 최초 기록: 병렬 `dotnet build -t:Rebuild` 가 생성기 analyzer DLL 부재로 간헐 `CS0006` 실패(수정 전 3회 중 1회). `.sln` 에 소비 프로젝트 → 생성기 `ProjectDependencies` 를 선언해 빈도를 11회 중 1회로 줄였고, 남은 경쟁은 `-m:1` 회피와 함께 문서화했다.
 - 이상한 컨테이닝 타입 형태(`static partial class`·`partial record struct`·`readonly partial struct`)에서 중첩 메시지가 생성·컴파일되는지 고정하는 `[Theory]` 4케이스 추가(생성 래퍼가 `static`/`readonly`/`ref` 수식어를 재방출하지 않아도 C# 규칙상 유효함을 4형태 실측 확인 — 재감사의 차단 후보 지적 1번을 컴파일로 반증). 소비자 예외 표(`skills/messageprotocol/SKILL.md`)에 빈 버퍼 분류를 추가.
-- 게이트 영수증을 손으로 쓰지 않고 `artifacts/gates/capture.sh` 로 생성하도록 바꿨다(명령 에코·exit 코드·시도별 재시도 기록).
+- 게이트 영수증을 손으로 쓰지 않고 `artifacts/gates/capture.sh` 로 생성하도록 바꿨다(명령 에코·exit 코드·시도별 exit 코드 기록).
 
 ## 2026-11-10 (8) (상용 서버 하드닝 — 최종 판정 CLEAN·게이트 영수증)
 
