@@ -146,6 +146,31 @@ public class GeneratorDiagnosticTests
     }
 
     [Fact]
+    public void collection_classification_is_arity_blind_so_a_two_parameter_List_in_the_bcl_namespace_is_not_a_collection()
+    {
+        // audit(MP)-ARCH-003: TryGetCollectionElementType classified by string prefix, which is both culture-sensitive
+        // (fixed with StringComparison.Ordinal) and blind to arity. `System.Collections.Generic.List<TFirst, TSecond>`
+        // matched the `System.Collections.Generic.List<` prefix, so the member was read as a List<int> collection and
+        // assigned to the two-parameter type — CS0029 in the consumer build with no MSGPROT diagnostic.
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation("""
+            using MessageProtocol;
+
+            namespace System.Collections.Generic
+            {
+                public class List<TFirst, TSecond> { public int Marker { get; set; } }
+            }
+
+            [Message(MessageKind.Standalone, 610)]
+            public partial class TwoParameterListMessage { public System.Collections.Generic.List<int, string>? Values { get; set; } }
+            """);
+
+        Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("MSGPROT"));
+        Assert.Empty(compileErrors);
+        // Serialized as a graph object (its own member), not as a List<int> collection.
+        Assert.Contains("Marker", generated);
+    }
+
+    [Fact]
     public void MSGPROT018_NonId_rejects_id_argument()
     {
         // The NonId header is 1 byte — it has no id slot.
@@ -2372,4 +2397,5 @@ public class GeneratorDiagnosticTests
         Assert.Contains("__WritePayload_", generated);
         Assert.True(compileErrors.Length == 0, string.Join(Environment.NewLine, compileErrors.Select(d => d.ToString())));
     }
+
 }

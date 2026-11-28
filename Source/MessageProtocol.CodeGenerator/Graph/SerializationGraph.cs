@@ -85,11 +85,12 @@ namespace MessageProtocol.CodeGenerator.Graph
                 return true;
             }
 
-            if (typeSymbol is INamedTypeSymbol namedType && namedType.IsGenericType)
+            if (typeSymbol is INamedTypeSymbol namedType && namedType.IsGenericType && namedType.ConstructedFrom.Arity == 1)
             {
                 string genericTypeName = namedType.ConstructedFrom.ToDisplayString();
-                if (genericTypeName.StartsWith("System.Collections.Generic.List<") ||
-                    genericTypeName.StartsWith("System.Collections.Generic.IList<"))
+                // Ordinal: the default StartsWith is culture-sensitive, so classification would depend on CurrentCulture.
+                if (genericTypeName.StartsWith("System.Collections.Generic.List<", System.StringComparison.Ordinal) ||
+                    genericTypeName.StartsWith("System.Collections.Generic.IList<", System.StringComparison.Ordinal))
                 {
                     elementType = namedType.TypeArguments[0];
                     return true;
