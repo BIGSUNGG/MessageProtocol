@@ -632,3 +632,16 @@ public partial class KeywordMemberMessage
     public int @event;
     public string? @class { get; set; }
 }
+
+// ---------- Instance reuse (F02) ----------
+
+// Root used by DeserializeInto tests: a value member, a string, a List (Clear-and-refill contract) and a nested POCO
+// (always a new instance — the wire carries no identity, so a nested object can never be reused in place).
+[Message(MessageKind.Standalone, 156)]
+public partial class PoolReuseMessage
+{
+    public int Id { get; set; }
+    public string? Label { get; set; }
+    public List<int>? Values { get; set; }
+    public PlainPoco? Poco { get; set; }
+}

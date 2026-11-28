@@ -38,7 +38,7 @@ namespace MessageProtocol.CodeGenerator.Generate
             sb.AppendLine($"{declarationIndent}    public {staticHidingModifier}const string LayoutFingerprint = \"{LayoutFingerprint.Compute(typeMeta, serializationGraph)}\";");
             if (typeMeta.CanUseModuleInitializer)
             {
-                sb.AppendLine($"{declarationIndent}    {Method.EmitOnModuleInitialize(typeMeta, indent + "     ", consumerAssembly)}");
+                sb.AppendLine($"{declarationIndent}    {Method.EmitOnModuleInitialize(typeMeta, indent + "     ", consumerAssembly, serializationGraph)}");
                 sb.AppendLine($"{declarationIndent}");
             }
             sb.AppendLine($"{declarationIndent}    {Method.EmitSerialize(typeMeta, indent + "    ", serializationGraph)}");

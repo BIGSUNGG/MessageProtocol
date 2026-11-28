@@ -81,6 +81,26 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 - **드리프트 게이트**: `Test/MessageProtocol.Tests/Contracts/message-catalog.json` 골든 스냅샷과 `Snapshot()` 이 정확히 일치해야 테스트가 통과한다. 갱신은 `scripts/update-contract-snapshot --update`(또는 Windows `scripts\update-contract-snapshot.cmd --update`)로만 하고, 그 diff 를 리뷰에서 검토한다. 스냅샷 직렬화 형식은 `Test/MessageProtocol.ContractSnapshot/ContractSnapshotFile.cs` 하나에 있다(버전·배열 최상위, LF, 2칸 들여쓰기).
 - `Snapshot()`·`GetTypeName()` 은 지문 상수를 리플렉션으로 읽는다 — 제어 루프가 아니라 시작 시점·진단 시점에 호출하는 API 다.
 
+## 인스턴스 재사용 (DeserializeInto)
+
+수신 측 오브젝트 풀 재사용. 송신의 `SerializePooled` 반대편이며, 와이어 포맷·프레임 레이아웃은 그대로다(ADR-0006 동결 유지).
+
+| API | 설명 |
+| ----- | ------ |
+| `reader.DeserializeInto<T>(target)` | `MessageBufferReader` 확장. 리더의 남은 바이트를 프레임으로 보고 `target` 을 **완전 덮어쓰기**로 채운다. 리더는 값 전달이라 호출자의 위치가 움직이지 않는다 |
+| `MessageSerializer.TryDeserializeInto<T>(ref reader, target, out string? error)` | 비예외 변형. 거부 시 `false` + 사람이 읽는 사유, 성공 시에만 `reader` 를 진행시킨다 |
+| `MessageSerializer.RegisterPopulate<T>(TypedPopulateRefAction<T>)` | `__PopulatePayload_` 계층에 대응하는 populate 델리게이트 등록(`TypedPopulateRefAction<T>(ref MessageBufferReader, T)`). 생성기가 모듈 이니셜라이저에서 자동 호출하고, 손수 구현 타입은 직접 호출한다. **같은 타입에 다른 델리게이트를 두 번 등록하면 `InvalidOperationException`**(같은 델리게이트 재등록은 멱등) |
+
+의미론 (테스트로 고정):
+
+- **완전 덮어쓰기** — 와이어가 `null` 로 표시한 참조형 멤버는 `null` 이 된다. 이전 값은 어떤 형태로도 남지 않는다.
+- **컬렉션** — 이미 `List<T>` 인스턴스를 들고 있으면 그 인스턴스를 `Clear()` 후 다시 채운다(인스턴스 동일성 유지, 재할당 없음). 배열은 교체한다(리사이즈 불가). 다른 `IList<T>` 구현을 들고 있으면 `List<T>` 를 새로 만든다.
+- **중첩 객체는 항상 새 인스턴스** — 와이어에 객체 정체성이 없어 재사용이 불가능하다. 재사용 이득은 루트(와 컬렉션)에 한정된다.
+- **가드는 한 벌만** — 헤더 검증(타입 불일치·제네릭 ClassId)은 생성 코드의 `__ReadPayloadHeader_*` 한 곳에 있고 `Deserialize` 와 재사용 경로가 **같은 메서드**를 호출한다. NonId 잔여 바이트 검사(KI-5)도 타입 진입점과 같은 규칙·같은 예외 문구를 쓴다.
+- **거부는 롤백이 아니다** — 헤더가 거부되면 `target` 은 손대지 않은 상태다. 헤더가 통과한 뒤 페이로드 중간에서 실패하면 이미 읽은 멤버는 반영된 채로 남는다(되돌리려면 그래프 사본이 필요하다). 실패한 리더 위치는 진행되지 않으므로 같은 바이트를 보고·재시도할 수 있다. 실패 후 인스턴스를 계속 쓰려면 다시 채우거나 버려야 한다.
+
+지원 범위: 재사용은 **생성기 등록 타입**(비제네릭 메시지)과 populate 델리게이트를 직접 등록한 손수 타입에 한한다. 닫힌 제네릭 구성은 모듈 이니셜라이저를 방출하지 않아 populate 델리게이트가 없으므로 `DeserializeInto` 가 타입 이름을 담은 `InvalidOperationException` 을 던진다(제네릭 메시지도 `Deserialize<T>` 는 종전대로 동작). 값 타입 루트는 재사용 대상이 아니다.
+
 ## MessageSerializer
 
 | 메서드 | 설명 |

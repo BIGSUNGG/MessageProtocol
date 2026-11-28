@@ -2,6 +2,15 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-29 (2) (라운드 2 · F02 기존 인스턴스 역직렬화)
+
+- **신규 공개 API** — `MessageBufferReader.DeserializeInto<T>(T)` 확장, `MessageSerializer.TryDeserializeInto<T>(ref MessageBufferReader, T, out string?)`, `MessageSerializer.RegisterPopulate<T>(TypedPopulateRefAction<T>)`, `SerializerPrefill` 계열의 `TypedPopulateRefAction<T>(ref MessageBufferReader, T)` (`Source/MessageProtocol.Core/Serialize/MessageSerializer.DeserializeInto.cs`, `MessageSerializer.Cache.cs`). 기존 공개 시그니처·와이어 포맷·프레임 레이아웃 불변(ADR-0006 동결 유지) — 재사용은 이미 쓰던 읽기 순서를 그대로 소비한다.
+- **가드 재사용** — 생성기는 헤더 검증(타입 불일치·제네릭 ClassId)을 `__ReadPayloadHeader_<suffix>` 로 뽑아 `Deserialize` 와 재사용 경로가 **같은 메서드**를 호출한다(복제 없음). NonId 잔여 바이트 검사(KI-5)도 타입 진입점과 같은 규칙·문구를 쓴다. 그래서 재사용 경로가 별도 검증을 갖지 않는다.
+- **의미론** — 완전 덮어쓰기(와이어가 `null` 인 참조형 멤버는 `null`, 이전 값 잔존 0), 기존 `List<T>` 인스턴스는 `Clear()` 후 재사용(인스턴스 동일·재할당 0), 배열·비`List` 구현은 교체, 중첩 객체는 항상 새 인스턴스. 거부는 롤백이 아니다(헤더 거부 → target 불변, 페이로드 중간 실패 → 부분 반영, 리더는 진행되지 않음) — `Feature-Spec` F12·`Public-API` 에 계약으로 명시.
+- **생성기** — `MessageSerializeCodeEmitter.Member.cs` 의 List 판독 3개 분기가 `member as List<T>` 로 기존 인스턴스를 먼저 시도하고, 없을 때만 새로 만든다. `RegisterPopulate` 호출을 모듈 이니셜라이저에 1줄 추가(참조형 루트만). `SerializerCache<T>.Populate` 는 `Deserialize<T>` 경로에 영향이 없다(핫 경로의 분기는 델리게이트 null 검사 1회, 대상 할당 0 유지).
+- **테스트** — 396 → **406**(net8.0·net9.0 각각, 실패 0·건너뜀 0): `Reuse/DeserializeIntoTests.cs` 10건 + 골든 스냅샷 1계약 추가(PoolReuseMessage, 36 → 37). 이빨 확인: `Clear()` 재사용 분기를 `new List<T>` 로 되돌리면 `Reuse_Clears_And_Refills_An_Existing_List_Instance`·`Reuse_Allocates_No_New_Root_Instance` 2건만 실패(두 TFM 동일).
+- **제약** — 닫힌 제네릭 구성은 `[ModuleInitializer]` 를 방출하지 않아 populate 델리게이트가 없다 → `DeserializeInto` 가 타입 이름을 담은 `InvalidOperationException`(`Deserialize<T>` 는 종전대로 동작). 손수 구현 타입은 `RegisterPopulate` 를 직접 불러야 재사용이 된다. 값 타입 루트는 재사용 대상이 아니다. 세 가지 모두 테스트/문서로 고정.
+
 ## 2026-11-29 (1) (라운드 2 · F01 프로토콜 계약 카탈로그 + 레이아웃 드리프트 검사)
 
 - **신규 공개 표면** — `MessageContract`(readonly record struct: MessageId·ClassId·Kind·Category·TypeName·LayoutFingerprint)와 `MessageCatalog.Snapshot()/Contains()/GetTypeName()/Verify()` (`Source/MessageProtocol.Core/Contracts/`). 전부 `MessageSerializer` 등록 테이블에서 답한다(단일 소스, 별도 표 없음). 기존 공개 API 시그니처·와이어 포맷 불변. Naive `readonly record struct` 를 netstandard2.1/net6.0 에서 컴파일하기 위한 `IsExternalInit` 폴리필 추가(`Source/MessageProtocol.Core/Compat/`).

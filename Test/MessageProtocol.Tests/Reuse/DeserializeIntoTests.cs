@@ -1,0 +1,177 @@
+using System;
+using System.Collections.Generic;
+using MessageProtocol.Serialize;
+using MessageProtocol.Tests.Fixtures;
+using Xunit;
+
+namespace MessageProtocol.Tests.Reuse
+{
+    /// <summary>
+    /// F02 — <see cref="MessageSerializer.DeserializeInto{T}(MessageBufferReader, T)"/> / <see cref="MessageSerializer.TryDeserializeInto{T}"/>.
+    /// The contract under test (Feature-Spec F12): complete overwrite, no leftovers from the previous payload; List
+    /// members that already hold a List instance are cleared and refilled; the guards of the typed entry
+    /// (<c>MessageSerializer.Deserialize&lt;T&gt;</c>) are reused, not re-implemented; a rejected frame never advances the
+    /// caller's reader and never mutates the target before the header has been accepted.
+    /// </summary>
+    public sealed class DeserializeIntoTests
+    {
+        static byte[] Frame(int id, string? label, List<int>? values, PlainPoco? poco)
+        {
+            var message = new PoolReuseMessage { Id = id, Label = label, Values = values, Poco = poco };
+            return PoolReuseMessage.Serialize(message);
+        }
+
+        [Fact]
+        public void Reuse_Overwrites_Every_Reference_Member_Instead_Of_Keeping_Previous_Values()
+        {
+            var target = new PoolReuseMessage
+            {
+                Id = 1,
+                Label = "previous",
+                Values = new List<int> { 1, 2, 3 },
+                Poco = new PlainPoco { Number = 7, Name = "old" },
+            };
+
+            var reader = new MessageBufferReader(Frame(2, null, null, null));
+            reader.DeserializeInto(target);
+
+            Assert.Equal(2, target.Id);
+            Assert.Null(target.Label);
+            Assert.Null(target.Values);
+            Assert.Null(target.Poco);
+        }
+
+        [Fact]
+        public void Reuse_Clears_And_Refills_An_Existing_List_Instance()
+        {
+            var existing = new List<int> { 1, 2, 3, 4 };
+            var target = new PoolReuseMessage { Values = existing };
+
+            var reader = new MessageBufferReader(Frame(3, "x", new List<int> { 9, 8 }, null));
+            reader.DeserializeInto(target);
+
+            // Instance identity is the documented, tested contract: List members are refilled, not replaced.
+            Assert.Same(existing, target.Values);
+            Assert.Equal(new[] { 9, 8 }, target.Values);
+        }
+
+        [Fact]
+        public void Reuse_Matches_A_Fresh_Deserialize_Byte_For_Byte()
+        {
+            var payload = Frame(4, "reused", new List<int> { 5, 6, 7 }, new PlainPoco { Number = 11, Name = "poco" });
+
+            var reused = new PoolReuseMessage { Id = 99, Label = "stale", Values = new List<int> { -1 }, Poco = new PlainPoco() };
+            new MessageBufferReader(payload).DeserializeInto(reused);
+
+            var fresh = MessageSerializer.Deserialize<PoolReuseMessage>(payload);
+            Assert.Equal(PoolReuseMessage.Serialize(fresh), PoolReuseMessage.Serialize(reused));
+        }
+
+        [Fact]
+        public void TryDeserializeInto_Rejects_A_Frame_Of_Another_Type_And_Leaves_The_Target_Untouched()
+        {
+            var target = new PoolReuseMessage { Id = 41, Label = "keep" };
+            var reader = new MessageBufferReader(GraphMessage.Serialize(new GraphMessage { Label = "other" }));
+
+            Assert.False(MessageSerializer.TryDeserializeInto(ref reader, target, out string? error));
+            Assert.NotNull(error);
+            Assert.Contains("does not match PoolReuseMessage", error);
+            Assert.Equal(0, reader.Position);
+            Assert.Equal(41, target.Id);
+            Assert.Equal("keep", target.Label);
+        }
+
+        [Fact]
+        public void TryDeserializeInto_Reports_A_Truncated_Payload_Without_Advancing_The_Reader()
+        {
+            // Header only: nothing of the payload has been applied, so the target must still hold its previous state.
+            var payload = Frame(5, "value", new List<int> { 1 }, null);
+            var target = new PoolReuseMessage { Id = 42, Label = "unchanged" };
+            var reader = new MessageBufferReader(payload.AsSpan(0, 4));
+
+            Assert.False(MessageSerializer.TryDeserializeInto(ref reader, target, out string? error));
+            Assert.NotNull(error);
+            Assert.Equal(0, reader.Position);
+            Assert.Equal(42, target.Id);
+            Assert.Equal("unchanged", target.Label);
+        }
+
+        [Fact]
+        public void DeserializeInto_Rejects_NonId_Trailing_Bytes_After_Applying_The_Payload()
+        {
+            // A wider NonId frame fed to a narrower NonId type: the typed entry rejects the trailing bytes (KI-5), so the
+            // reuse path must reject them with the same exception text instead of silently leaving them in the buffer.
+            byte[] wide = NonIdWideMessage.Serialize(new NonIdWideMessage { First = 1, Second = 2 });
+            var target = new NonIdNarrowMessage { Value = 5 };
+
+            var exception = Assert.Throws<System.IO.InvalidDataException>(
+                () => new MessageBufferReader(wide).DeserializeInto(target));
+
+            Assert.Contains("trailing byte(s) remain", exception.Message);
+            // Rejection is not a rollback (documented on TryDeserializeInto): the payload was already applied when the frame
+            // boundary check ran, so a caller that keeps the instance after a failure must rebuild it.
+            Assert.Equal(1, target.Value);
+        }
+
+        [Fact]
+        public void DeserializeInto_Throws_For_A_Type_Without_A_Registered_Populate_Delegate()
+        {
+            // ManualStandalone is hand-written and registers no populate delegate — the failure must name the type and point
+            // at the generator instead of silently deserializing nothing.
+            var target = new ManualStandalone();
+
+            var exception = Assert.Throws<InvalidOperationException>(
+                () => new MessageBufferReader(new byte[] { 0x10 }).DeserializeInto(target));
+
+            Assert.Contains("ManualStandalone", exception.Message);
+        }
+
+        [Fact]
+        public void DeserializeInto_Is_Unavailable_For_Closed_Generic_Constructions()
+        {
+            // Documented limitation (Feature-Spec F12): a generic declaration emits no [ModuleInitializer] — its closed
+            // constructions register through the construction carrier — so no populate delegate exists for reuse. The failure
+            // must say so instead of silently reading into a new instance.
+            var payload = GenericEnvelope<FlatMessage>.Serialize(new GenericEnvelope<FlatMessage> { Note = "g" });
+            var target = new GenericEnvelope<FlatMessage>();
+
+            var exception = Assert.Throws<InvalidOperationException>(
+                () => new MessageBufferReader(payload).DeserializeInto(target));
+
+            Assert.Contains("GenericEnvelope", exception.Message);
+        }
+
+        [Fact]
+        public void DeserializeInto_Rejects_A_Null_Target()
+        {
+            PoolReuseMessage? target = null;
+
+            Assert.Throws<ArgumentNullException>(() => new MessageBufferReader(Frame(6, null, null, null)).DeserializeInto(target!));
+        }
+
+        [Fact]
+        public void Reuse_Allocates_No_New_Root_Instance()
+        {
+            // Nested objects are always new instances, so the payload keeps Poco null: what remains is the root allocation
+            // the reuse path must avoid, plus the List refill that Clear() makes allocation-free.
+            byte[] payload = Frame(7, null, new List<int> { 1, 2, 3 }, null);
+            var target = new PoolReuseMessage { Values = new List<int> { 0, 0, 0 } };
+
+            // Warm up every lazy path (reader caches, List capacity) before measuring.
+            for (int i = 0; i < 3; i++)
+            {
+                new MessageBufferReader(payload).DeserializeInto(target);
+            }
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+            {
+                new MessageBufferReader(payload).DeserializeInto(target);
+            }
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.Equal(0, allocated);
+            Assert.Equal(new[] { 1, 2, 3 }, target.Values);
+        }
+    }
+}

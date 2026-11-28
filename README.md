@@ -264,6 +264,24 @@ Every generated message type carries a `public const string LayoutFingerprint` �
 
 A layout change on an unchanged `MessageId` is silent corruption for the peer, so verify it deliberately: check the fingerprint snapshot into source control, diff it in review, and compare it at startup (server and Unity client) with `Verify`. Regenerating this repository's snapshot is `scripts/update-contract-snapshot --update` (`scripts\update-contract-snapshot.cmd` on Windows). Only generated `[Message]` types are contracts — runtime `RegisterType` registrations and `NonId` messages (no wire MessageId) are not listed.
 
+### Reusing an instance on receive (`DeserializeInto`)
+
+The receive-side counterpart of `SerializePooled`: hand the deserializer an object you already own instead of letting it allocate a new one.
+
+```csharp
+var frame = new MessageBufferReader(buffer);
+frame.DeserializeInto(handler.Message);                       // overwrite in place
+
+if (!MessageSerializer.TryDeserializeInto(ref frame, handler.Message, out string? error))
+{
+    // rejected: the reader did not move; handler.Message may hold the members read before the failure
+}
+```
+
+The overwrite is complete, never a merge: a reference member the wire marks `null` becomes `null`, so nothing of the previous payload survives. A member that already holds a `List<T>` is cleared and refilled in place (same instance, no reallocation); arrays are replaced, and nested objects are always new instances because the wire carries no object identity. The frame guards are the same ones the allocating path uses — a wrong-type frame or a generic frame of another construction is rejected before the target is touched, and `NonId` trailing bytes are rejected with the same rule.
+
+Rejection is not a rollback: a rejected header leaves the target untouched, a failure mid-payload leaves the members already read applied, and the reader is never advanced on failure. Reuse works for generated non-generic messages and for hand-written types that call `MessageSerializer.RegisterPopulate` themselves; closed generic constructions have no populate delegate and throw `InvalidOperationException`.
+
 ## Cautions
 
 **`SerializePooled` returns a pooled buffer you must dispose.** The returned `PooledBuffer` owns a rented buffer — call `Dispose` after use (the buffer goes back to the pool). `Dispose` is idempotent and safe on any struct copy: copies share one ownership holder, so no matter which copy disposes, the pool return happens exactly once.

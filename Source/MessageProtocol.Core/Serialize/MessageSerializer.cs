@@ -209,6 +209,30 @@ namespace MessageProtocol.Serialize
         }
 
         /// <summary>
+        /// Registers the populate delegate <see cref="DeserializeInto{T}"/> uses to fill an existing instance. Generated
+        /// types call this from their module initializer; hand-written types that want instance reuse call it explicitly.
+        /// </summary>
+        /// <remarks>
+        /// Separate from <c>RegisterHasIdMessage</c>/<c>RegisterNonIdMessage</c> because those signatures are public API and
+        /// adding a parameter would change them. A second registration of a
+        /// <em>different</em> delegate is an error, like every other duplicate registration in this class — a silent swap would
+        /// hand one caller's delegate to another caller's type argument.
+        /// </remarks>
+        public static void RegisterPopulate<T>(TypedPopulateRefAction<T> populate)
+        {
+            if (populate is null) throw new ArgumentNullException(nameof(populate));
+
+            var existing = SerializerCache<T>.Populate;
+            if (existing is not null && !existing.Equals(populate))
+            {
+                throw new InvalidOperationException(
+                    $"Type '{typeof(T).FullName}' already registered a different populate delegate.");
+            }
+
+            SerializerCache<T>.Populate = populate;
+        }
+
+        /// <summary>
         /// Reflection-based registration. The type must implement <see cref="IMessageSerializable{T}"/> or
         /// <see cref="IHasIdMessageSerializable{T}"/>.
         /// </summary>
@@ -333,10 +357,12 @@ namespace MessageProtocol.Serialize
             Func<T, byte[]> serializeBytes,
             Func<byte[], T>? deserializeBytes,
             uint messageId,
-            bool hasId)
+            bool hasId,
+            TypedPopulateRefAction<T>? populate = null)
         {
             SerializerCachePrefill<T>.Serialize = serialize;
             SerializerCachePrefill<T>.Deserialize = deserialize;
+            SerializerCachePrefill<T>.Populate = populate;
             SerializerCachePrefill<T>.SerializeBytes = serializeBytes;
             SerializerCachePrefill<T>.DeserializeBytes = deserializeBytes;
             SerializerCachePrefill<T>.MessageId = messageId;
@@ -355,6 +381,7 @@ namespace MessageProtocol.Serialize
                 SerializerCache<T>.Deserialize = deserialize;
                 SerializerCache<T>.SerializeBytes = serializeBytes;
                 SerializerCache<T>.DeserializeBytes = deserializeBytes;
+                SerializerCache<T>.Populate = populate;
                 SerializerCache<T>.MessageId = messageId;
                 SerializerCache<T>.HasId = hasId;
                 SerializerCache<T>.Serialize = serialize;

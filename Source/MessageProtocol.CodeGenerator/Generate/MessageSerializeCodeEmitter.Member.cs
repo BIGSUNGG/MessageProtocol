@@ -716,7 +716,15 @@ namespace MessageProtocol.CodeGenerator.Generate
 {indent}    {{
 {indent}        if (__c{uid} < 0) throw new System.IO.InvalidDataException(""Collection length prefix is negative but not -1. The payload is corrupt."");
 {indent}        if ((long)__c{uid} * {size} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
-{indent}        var __list{uid} = new System.Collections.Generic.List<{elementTypeName}>(__c{uid});
+{indent}        var __list{uid} = {targetExpression} as System.Collections.Generic.List<{elementTypeName}>;
+{indent}        if (__list{uid} is null)
+{indent}        {{
+{indent}            __list{uid} = new System.Collections.Generic.List<{elementTypeName}>(__c{uid});
+{indent}        }}
+{indent}        else
+{indent}        {{
+{indent}            __list{uid}.Clear();
+{indent}        }}
 {indent}        if (__c{uid} > 0)
 {indent}        {{
 {indent}            System.Runtime.InteropServices.CollectionsMarshal.SetCount(__list{uid}, __c{uid});
@@ -739,7 +747,15 @@ namespace MessageProtocol.CodeGenerator.Generate
 {indent}    {{
 {indent}        if (__c{uid} < 0) throw new System.IO.InvalidDataException(""Collection length prefix is negative but not -1. The payload is corrupt."");
 {indent}        if ((long)__c{uid} * {size} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
-{indent}        var __list{uid} = new System.Collections.Generic.List<{elementTypeName}>(__c{uid});
+{indent}        var __list{uid} = {targetExpression} as System.Collections.Generic.List<{elementTypeName}>;
+{indent}        if (__list{uid} is null)
+{indent}        {{
+{indent}            __list{uid} = new System.Collections.Generic.List<{elementTypeName}>(__c{uid});
+{indent}        }}
+{indent}        else
+{indent}        {{
+{indent}            __list{uid}.Clear();
+{indent}        }}
 {indent}        for (int __i{uid} = 0; __i{uid} < __c{uid}; __i{uid}++)
 {indent}        {{
 {indent}            {elementTypeName} {bulkItemName} = default({elementTypeName});
@@ -768,7 +784,15 @@ namespace MessageProtocol.CodeGenerator.Generate
 {indent}    {{
 {indent}        if (__c{uid} < 0) throw new System.IO.InvalidDataException(""Collection length prefix is negative but not -1. The payload is corrupt."");
 {indent}        if ((long)__c{uid} * {minSize} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
-{indent}        var __list{uid} = new System.Collections.Generic.List<{elementTypeName}>(__c{uid});
+{indent}        var __list{uid} = {targetExpression} as System.Collections.Generic.List<{elementTypeName}>;
+{indent}        if (__list{uid} is null)
+{indent}        {{
+{indent}            __list{uid} = new System.Collections.Generic.List<{elementTypeName}>(__c{uid});
+{indent}        }}
+{indent}        else
+{indent}        {{
+{indent}            __list{uid}.Clear();
+{indent}        }}
 {indent}        for (int __i{uid} = 0; __i{uid} < __c{uid}; __i{uid}++)
 {indent}        {{
 {indent}            {elementTypeName} {itemName} = default({elementTypeName});

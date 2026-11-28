@@ -166,6 +166,20 @@ Choose the **generic** path when the static type is known (fastest, no boxing); 
 
 **Handshake (out of scope for the library).** Ship the JSON (or a `MessageContract[]`) with the build and call `Verify` on startup to compare a client and a server; the library itself performs no runtime handshake.
 
+## Instance reuse (`DeserializeInto`)
+
+| Call | Use |
+| ---- | --- |
+| `reader.DeserializeInto(target)` | Fill an object you already own. The reader struct is passed by value — your position does not move |
+| `MessageSerializer.TryDeserializeInto(ref reader, target, out string? error)` | Same, non-throwing; the reader advances only when the frame is accepted |
+| `MessageSerializer.RegisterPopulate<T>(populate)` | Hand-written type: supply the populate delegate yourself (`TypedPopulateRefAction<T>(ref MessageBufferReader, T)`) |
+
+- Complete overwrite, never a merge: a `null` reference member becomes `null`; nothing of the previous payload survives.
+- A member already holding a `List<T>` is cleared and refilled in place (same instance, no reallocation). Arrays are replaced; nested objects are always new instances — the wire carries no object identity.
+- Same guards as `Deserialize<T>`: header/type mismatch and generic ClassId mismatch are rejected before the target is touched; `NonId` trailing bytes throw the same `InvalidDataException`.
+- A rejection is not a rollback: header rejection leaves the target untouched, a mid-payload failure leaves the members already read applied, and the reader never advances on failure (the same bytes can be reported or retried).
+- Closed generic constructions emit no module initializer, so they have no populate delegate — `DeserializeInto` throws `InvalidOperationException` (their `Deserialize<T>` still works). Value-type roots are not reusable.
+
 ## Exceptions & Errors
 
 ### Compile-time diagnostics (MSGPROT001–018)

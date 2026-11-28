@@ -208,6 +208,21 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 
 지문이 강제하는 것: 멤버 순서/타입 변경·필드 삭제/추가 → 지문 변화(골든 테스트 실패). 와이어 동일 리팩터링(주석·메서드 추가·멤버 이름 변경·필드↔프로퍼티) → 지문 불변. 이 동작 차이는 테스트가 고정한다.
 
+## F12. 기존 인스턴스 역직렬화 (라운드 2 · F02)
+
+| 항목 | 스펙 |
+| ----- | ---- |
+| 공개 API | `MessageBufferReader.DeserializeInto<T>(T target)` · `MessageSerializer.TryDeserializeInto<T>(ref reader, T target, out string? error)` · `MessageSerializer.RegisterPopulate<T>(TypedPopulateRefAction<T>)` — 모두 신규 |
+| 완전 덮어쓰기 | 와이어가 `null` 로 표시한 참조형 멤버는 `null`. 이전 페이로드의 값이 남으면 실패(테스트가 잔존 0 을 고정) |
+| 컬렉션 | 기존 `List<T>` 인스턴스는 `Clear()` 후 재사용(인스턴스 동일성 유지·재할당 0), 배열·비(非)`List` 구현은 교체. 중첩 객체는 항상 새 인스턴스 |
+| 가드 재사용 | 헤더 검증(타입 불일치·제네릭 ClassId)은 생성 코드 `__ReadPayloadHeader_<suffix>` 한 곳에서 `Deserialize` 와 재사용 경로가 공유. NonId 잔여 바이트 규칙도 동일 규칙·동일 문구 — 별도 검증 구현 금지 |
+| 실패 계약 | 헤더 거부 → `target` 불변. 헤더 통과 후 실패 → 부분 반영(롤백 없음), 리더 위치는 진행되지 않음. `false` 후 재사용은 재작성 필요 |
+| 델리게이트 테이블 | `SerializerCache<T>.Populate`(volatile) + `SerializerCachePrefill<T>.Populate`. 생성 `[ModuleInitializer]` 가 `RegisterPopulate` 를 호출하고, `SerializerCache<T>` 정적 생성자의 리플렉션 대체 경로도 `Populate` 를 채운다(KI-11 복구 경로 포함) |
+| 성능 | 새 인스턴스 경로(`Deserialize<T>`)에 분기 1회(델리게이트 null 검사), 대상 할당 0 유지. 루트 재사용 시 신규 루트 인스턴스 할당 0(`GC.GetAllocatedBytesForCurrentThread` 로 측정) |
+| 범위 밖 | 값을 되돌리는 롤백(그래프 사본 필요), 닫힌 제네릭 구성(모듈 이니셜라이저 없음 → `InvalidOperationException`), 값 타입 루트, 런타임 핸드셰이크 |
+
+측정·검증: `Test/MessageProtocol.Tests/Reuse/DeserializeIntoTests.cs` 10건 — 덮어쓰기(중첩·컬렉션·문자열), List 인스턴스 재사용, 새 인스턴스 경로와 바이트 동일, 다른 타입 프레임 거부 후 target 불변, 잘린 프레임 거부(리더 미진행), NonId 잔여 바이트 가드, populate 미등록 타입 거부, 닫힌 제네릭 구성 거부, null target, 할당 0. 이빨 확인: `Clear()` 재사용 분기를 `new List<T>` 로 되돌리면 `Reuse_Clears_And_Refills_An_Existing_List_Instance` 와 `Reuse_Allocates_No_New_Root_Instance` 가 실패한다.
+
 ## 관련
 
 - [[ADR-0001-Rewrite-Bootstrap]] — 구현 전 확정 결정 (네임스페이스·테스트·순서·버전)

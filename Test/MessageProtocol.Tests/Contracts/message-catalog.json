@@ -168,6 +168,14 @@
     "layoutFingerprint": "52314419ad8e5219"
   },
   {
+    "messageId": 536871068,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.PoolReuseMessage",
+    "layoutFingerprint": "c3ef661b0eb57620"
+  },
+  {
     "messageId": 536871072,
     "classId": 0,
     "kind": "Standalone",

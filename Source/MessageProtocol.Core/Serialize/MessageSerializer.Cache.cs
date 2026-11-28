@@ -12,6 +12,13 @@ namespace MessageProtocol.Serialize
         public delegate T TypedDeserializeRefFunc<T>(ref MessageBufferReader reader);
 
         /// <summary>
+        /// Ref-based populate delegate: reads a frame's payload into an existing instance (<see cref="DeserializeInto{T}"/>).
+        /// Generated types register one next to their deserialize delegate — the frame's header is validated inside it, so a
+        /// rejected frame never touches the target's members.
+        /// </summary>
+        public delegate void TypedPopulateRefAction<T>(ref MessageBufferReader reader, T target);
+
+        /// <summary>
         /// Holder for planting delegates before the <see cref="SerializerCache{T}"/> cctor runs.
         /// Being a separate type, it does not trigger the cache's cctor during Prefill.
         /// </summary>
@@ -19,6 +26,7 @@ namespace MessageProtocol.Serialize
         {
             public static TypedSerializeRefAction<T>? Serialize;
             public static TypedDeserializeRefFunc<T>? Deserialize;
+            public static TypedPopulateRefAction<T>? Populate;
             public static Func<T, byte[]>? SerializeBytes;
             public static Func<byte[], T>? DeserializeBytes;
             public static uint MessageId;
@@ -50,6 +58,7 @@ namespace MessageProtocol.Serialize
             // Cost: ARM64 acquire load ≈ 1 cycle (LDAR), free on x86 — negligible in the hot path.
             public static volatile TypedSerializeRefAction<T>? Serialize;
             public static volatile TypedDeserializeRefFunc<T>? Deserialize;
+            public static volatile TypedPopulateRefAction<T>? Populate;
             public static volatile Func<T, byte[]>? SerializeBytes;
             public static volatile Func<byte[], T>? DeserializeBytes;
             public static volatile uint MessageId;
@@ -61,6 +70,7 @@ namespace MessageProtocol.Serialize
                 {
                     Serialize = SerializerCachePrefill<T>.Serialize;
                     Deserialize = SerializerCachePrefill<T>.Deserialize;
+                    Populate = SerializerCachePrefill<T>.Populate;
                     SerializeBytes = SerializerCachePrefill<T>.SerializeBytes;
                     DeserializeBytes = SerializerCachePrefill<T>.DeserializeBytes;
                     MessageId = SerializerCachePrefill<T>.MessageId;
