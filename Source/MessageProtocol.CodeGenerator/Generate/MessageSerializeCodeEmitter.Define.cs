@@ -77,7 +77,9 @@ namespace MessageProtocol.CodeGenerator.Generate
                     baseType.SpecialType != SpecialType.System_Object &&
                     baseType.SpecialType != SpecialType.System_ValueType)
                 {
-                    parts.Add(baseType.ToDisplayString());
+                    // global:: so a consumer type named like the base type's namespace cannot capture the reference
+                    // in the generated partial (CS0426 with no MSGPROT diagnostic).
+                    parts.Add(baseType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
                 }
 
                 // Group / Standalone use MessageId as their protocol identifier, so IHasIdMessageSerializable.
@@ -95,7 +97,7 @@ namespace MessageProtocol.CodeGenerator.Generate
                         continue;
                     }
 
-                    parts.Add(interfaceType.ToDisplayString());
+                    parts.Add(interfaceType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
                 }
 
                 if (parts.Count == 0)

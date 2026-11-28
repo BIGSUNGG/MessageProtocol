@@ -73,7 +73,7 @@ namespace MessageProtocol.CodeGenerator.Metadata
 
             foreach (var constraintType in typeParameter.ConstraintTypes)
             {
-                parts.Add(constraintType.ToDisplayString());
+                parts.Add(constraintType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
             }
 
             if (typeParameter.HasConstructorConstraint)

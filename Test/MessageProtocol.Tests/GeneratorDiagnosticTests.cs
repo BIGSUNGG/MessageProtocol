@@ -2398,4 +2398,68 @@ public class GeneratorDiagnosticTests
         Assert.True(compileErrors.Length == 0, string.Join(Environment.NewLine, compileErrors.Select(d => d.ToString())));
     }
 
+    [Fact]
+    public void cross_assembly_base_and_interface_references_are_emitted_with_global_qualification()
+    {
+        // audit(MP)-ARCH-004: the generated partial re-declared the base class and the interfaces with the default
+        // ToDisplayString format (namespace-qualified, no global::). Declaring the base member with global:: makes the
+        // message compile while `namespace App { class Lib { } }` — a legal consumer choice, and the very reason the
+        // user source needed global:: — captures the generated `Lib.ShadowBase` reference (CS0426) with no MSGPROT.
+        var (diagnostics, generated, compileErrors, _) = RunGeneratorWithMetadataBase("""
+            using MessageProtocol;
+            namespace Lib
+            {
+                [Message(MessageKind.Parent, 620)]
+                public partial class ShadowBase { public long Stamp { get; set; } }
+
+                public interface IShadowMarker { int Code { get; } }
+            }
+            """, """
+            using MessageProtocol;
+            namespace App
+            {
+                public class Lib { }
+
+                [Message(MessageKind.Child, 621)]
+                public partial class ShadowDerived : global::Lib.ShadowBase, global::Lib.IShadowMarker
+                {
+                    public int Code { get; set; }
+                }
+            }
+            """);
+
+        Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("MSGPROT"));
+        Assert.Empty(compileErrors);
+        Assert.Contains("global::Lib.ShadowBase", generated);
+    }
+
+    [Fact]
+    public void cross_assembly_generic_constraint_is_emitted_with_global_qualification()
+    {
+        // audit(MP)-ARCH-004 (constraint site): the generated wrapper re-declares the *containing* type's constraint clauses.
+        // ContainingTypeMetadata emitted `where T : Lib.IConstraint` unqualified, so the shadowing type captured it
+        // (CS0426) even though the user source needed global::. A message type's own constraints are not re-declared.
+        var (diagnostics, generated, compileErrors, _) = RunGeneratorWithMetadataBase("""
+            namespace Lib
+            {
+                public interface IConstraint { }
+            }
+            """, """
+            using MessageProtocol;
+            namespace App
+            {
+                public class Lib { }
+
+                public partial class Outer<T> where T : global::Lib.IConstraint
+                {
+                    [Message(MessageKind.Standalone, 622)]
+                    public partial class Inner { public int Tag { get; set; } }
+                }
+            }
+            """);
+
+        Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("MSGPROT"));
+        Assert.Empty(compileErrors);
+        Assert.Contains("global::Lib.IConstraint", generated);
+    }
 }
