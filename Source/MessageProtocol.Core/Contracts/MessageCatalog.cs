@@ -4,17 +4,22 @@ using MessageProtocol.Serialize;
 namespace MessageProtocol
 {
     /// <summary>
-    /// Read-only view over the message registrations the serializer already holds. There is no second registry:
-    /// every answer comes from <c>MessageSerializer</c>'s registration tables, so the catalog can never disagree
-    /// with dispatch.
+    /// Read-only view over the declared message contracts the serializer already holds. There is no second registry:
+    /// every answer comes from <c>MessageSerializer</c>'s registration tables, so for a declared contract the catalog
+    /// can never disagree with dispatch. A hand-written type registered at runtime through <c>RegisterType</c>, and a
+    /// generic construction, still dispatch but are not declared contracts (ADR-0010 §6), so the catalog leaves them
+    /// out.
     /// </summary>
     public static class MessageCatalog
     {
         const string FingerprintFieldName = "LayoutFingerprint";
 
         /// <summary>
-        /// All id-bearing registered messages, sorted by <see cref="MessageContract.MessageId"/> ascending.
-        /// NonId messages are excluded: they have no MessageId on the wire and therefore no catalog key.
+        /// All id-bearing declared contracts, sorted by <see cref="MessageContract.MessageId"/> ascending. A message is a
+        /// declared contract when its type carries the generated <c>LayoutFingerprint</c>; a hand-written
+        /// <c>RegisterType</c> registration and a generic construction dispatch but are not declared contracts, so they
+        /// are absent here. NonId messages are excluded too: they have no MessageId on the wire and therefore no catalog
+        /// key.
         /// </summary>
         public static IReadOnlyList<MessageContract> Snapshot()
         {
@@ -46,8 +51,10 @@ namespace MessageProtocol
 
         /// <summary>
         /// Compares this process's catalog against an expected snapshot (typically the peer's or the checked-in one)
-        /// and returns one human-readable line per difference — missing ids, unexpected ids, and every changed field.
-        /// Ordered by MessageId, then by description. An empty list means the contracts match.
+        /// and returns one human-readable line per difference — missing ids, unexpected ids, duplicated ids in the expected
+        /// list, and every changed field. Ordered by MessageId, then by description. An empty list means the contracts match.
+        /// <para>The expected snapshot is the authority for what counts as a declared contract: an id absent there is
+        /// reported even when this process has it, and an id listed twice is an error line rather than a silent last-wins.</para>
         /// <para>Mismatches never throw: this is the runtime handshake building block, not an assertion.</para>
         /// </summary>
         public static IReadOnlyList<string> Verify(IEnumerable<MessageContract> expected)
@@ -55,12 +62,30 @@ namespace MessageProtocol
             if (expected is null) throw new ArgumentNullException(nameof(expected));
 
             var expectedById = new Dictionary<uint, MessageContract>();
+            var duplicatedIds = new List<uint>();
             foreach (var contract in expected)
             {
-                expectedById[contract.MessageId] = contract;
+                if (expectedById.ContainsKey(contract.MessageId))
+                {
+                    if (!duplicatedIds.Contains(contract.MessageId))
+                    {
+                        duplicatedIds.Add(contract.MessageId);
+                    }
+
+                    expectedById[contract.MessageId] = contract;
+                    continue;
+                }
+
+                expectedById.Add(contract.MessageId, contract);
             }
 
             var differences = new List<string>();
+            foreach (uint duplicatedId in duplicatedIds)
+            {
+                differences.Add(
+                    $"MessageId 0x{duplicatedId:X8} appears more than once in the expected snapshot; the expected snapshot is the authority for declared contracts, so each id must be listed once.");
+            }
+
             foreach (var contract in expectedById.Values)
             {
                 if (!MessageSerializer.TryGetRegisteredType(contract.MessageId, out Type? actualType))

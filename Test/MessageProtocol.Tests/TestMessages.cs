@@ -176,6 +176,79 @@ public class ManualStandalone : MessageProtocol.Serialize.IHasIdMessageSerializa
     }
 }
 
+/// <summary>
+/// Hand-written message that the catalog/frame tests register at runtime. It dispatches, but it carries no generated
+/// <c>LayoutFingerprint</c>, so it is a dispatch-only registration rather than a declared contract (ADR-0010 §6).
+/// </summary>
+public class ManualRuntimeMessage : MessageProtocol.Serialize.IHasIdMessageSerializable<ManualRuntimeMessage>
+{
+    static readonly object RegistrationGate = new object();
+    static bool _registered;
+
+    public int Value { get; set; }
+
+    public static uint MessageId => MessageProtocol.MessageWireFormat.ComposeMessageId(
+        MessageProtocol.MessageFlag.Standalone, (byte)MessageProtocol.MessageCategory.Category0, 157);
+
+    /// <summary>Registers the type once; <c>RegisterType</c> throws if the same type is registered twice.</summary>
+    public static void EnsureRegistered()
+    {
+        lock (RegistrationGate)
+        {
+            if (_registered)
+            {
+                return;
+            }
+
+            MessageProtocol.Serialize.MessageSerializer.RegisterType(typeof(ManualRuntimeMessage));
+            _registered = true;
+        }
+    }
+
+    /// <summary>Populate delegate for the <c>RegisterPopulate</c> tests — a hand-written type gets no generated one.</summary>
+    public static void Populate(ref MessageProtocol.Serialize.MessageBufferReader reader, ManualRuntimeMessage target)
+    {
+        reader.Skip(MessageProtocol.MessageWireFormat.IdHeaderSize);
+        target.Value = reader.ReadInt32();
+    }
+
+    public static void Serialize(ManualRuntimeMessage message, ref MessageProtocol.Serialize.MessageBufferWriter writer)
+    {
+        uint id = MessageId;
+        writer.WriteByte((byte)(id >> 24));
+        writer.WriteByte((byte)(id >> 16));
+        writer.WriteByte((byte)(id >> 8));
+        writer.WriteByte((byte)id);
+        writer.WriteInt32(message.Value);
+    }
+
+    public static byte[] Serialize(ManualRuntimeMessage message)
+    {
+        var writer = MessageProtocol.Serialize.MessageBufferWriter.Create();
+        try
+        {
+            Serialize(message, ref writer);
+            return writer.ToArray();
+        }
+        finally
+        {
+            writer.Dispose();
+        }
+    }
+
+    public static ManualRuntimeMessage Deserialize(ref MessageProtocol.Serialize.MessageBufferReader reader)
+    {
+        reader.Skip(MessageProtocol.MessageWireFormat.IdHeaderSize);
+        return new ManualRuntimeMessage { Value = reader.ReadInt32() };
+    }
+
+    public static ManualRuntimeMessage Deserialize(byte[] data)
+    {
+        var reader = new MessageProtocol.Serialize.MessageBufferReader(data);
+        return Deserialize(ref reader);
+    }
+}
+
 // Type without a contract implementation (for registration-failure verification)
 public class NotAMessage
 {

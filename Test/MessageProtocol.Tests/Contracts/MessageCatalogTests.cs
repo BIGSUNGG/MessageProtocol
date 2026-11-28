@@ -2,6 +2,8 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using MessageProtocol;
 using MessageProtocol.ContractSnapshot;
+using MessageProtocol.Serialize;
+using MessageProtocol.Tests.Fixtures;
 using Xunit;
 
 namespace MessageProtocol.Tests.Contracts
@@ -107,6 +109,35 @@ namespace MessageProtocol.Tests.Contracts
         public void Verify_ReturnsEmpty_ForTheCurrentSnapshot()
         {
             Assert.Empty(MessageCatalog.Verify(MessageCatalog.Snapshot()));
+        }
+
+        [Fact]
+        public void A_HandWritten_Runtime_Registration_Dispatches_But_Stays_Out_Of_The_Catalog()
+        {
+            ManualRuntimeMessage.EnsureRegistered();
+            uint messageId = ManualRuntimeMessage.MessageId;
+
+            byte[] frame = ManualRuntimeMessage.Serialize(new ManualRuntimeMessage { Value = 7 });
+            Assert.Equal(7, MessageSerializer.Deserialize<ManualRuntimeMessage>(frame).Value);
+
+            // Declared contract = type carrying the generated LayoutFingerprint (ADR-0010 §6); a RegisterType message
+            // is dispatch-only, so the catalog and the drift check must both stay silent about it.
+            Assert.False(MessageCatalog.Contains(messageId));
+            Assert.Null(MessageCatalog.GetTypeName(messageId));
+            Assert.DoesNotContain(MessageCatalog.Snapshot(), contract => contract.MessageId == messageId);
+            Assert.Empty(MessageCatalog.Verify(MessageCatalog.Snapshot()));
+        }
+
+        [Fact]
+        public void Verify_Reports_ADuplicate_MessageId_In_The_Expected_Snapshot()
+        {
+            IReadOnlyList<MessageContract> snapshot = MessageCatalog.Snapshot();
+            var expected = new List<MessageContract>(snapshot) { snapshot[0] };
+
+            string line = Assert.Single(MessageCatalog.Verify(expected));
+
+            Assert.Contains($"0x{snapshot[0].MessageId:X8}", line);
+            Assert.Contains("more than once", line);
         }
     }
 }
