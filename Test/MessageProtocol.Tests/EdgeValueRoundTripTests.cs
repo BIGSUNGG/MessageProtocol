@@ -98,7 +98,7 @@ public class EdgeValueRoundTripTests
         Assert.Equal(decimal.GetBits(value), decimal.GetBits(roundTrip.Decimal));
     }
 
-    public static TheoryData<char, string?> CharStringPatterns => new()
+    public static TheoryData<char, string> CharStringPatterns => new()
     {
         // The string values are intentional non-ASCII/boundary payloads: they exercise UTF-8 encoding,
         // NUL bytes, surrogate pairs, and noncharacters on the wire — keep them as-is.

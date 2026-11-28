@@ -245,6 +245,25 @@ Manual message implementation is supported: expose the same contract shape (`IMe
 
 `MessageWireFormat` exposes header sizes, constants, and compose/parse helpers (`ComposeHeaderByte`, `ComposeMessageId`, `GetFlags`); `MessageFlag` lists the flag nibbles (`NonIdMessage`, `Standalone`, `Parent`, `Child`, `Generic`).
 
+### Message contract catalog (drift detection)
+
+`MessageCatalog` reports what the current build can actually send and receive — it reads the serializer's own registration tables, so it can never disagree with dispatch:
+
+```csharp
+public readonly record struct MessageContract(
+    uint MessageId, uint ClassId, MessageKind Kind,
+    MessageCategory Category, string TypeName, string LayoutFingerprint);
+
+IReadOnlyList<MessageContract> contracts = MessageCatalog.Snapshot(); // ascending MessageId
+bool known = MessageCatalog.Contains(0x20000068u);
+string? type = MessageCatalog.GetTypeName(0x20000068u);
+IReadOnlyList<string> differences = MessageCatalog.Verify(expected); // never throws; empty = match
+```
+
+Every generated message type carries a `public const string LayoutFingerprint` — a 64-bit digest of its wire layout (member order, types, collection shapes, declaration kind, plus every reachable nested type). Reordering members, changing a type, or adding/removing a field changes the fingerprint; renaming a member, adding a method or comment, or switching a field to a property does not, because none of those change a single wire byte.
+
+A layout change on an unchanged `MessageId` is silent corruption for the peer, so verify it deliberately: check the fingerprint snapshot into source control, diff it in review, and compare it at startup (server and Unity client) with `Verify`. Regenerating this repository's snapshot is `scripts/update-contract-snapshot --update` (`scripts\update-contract-snapshot.cmd` on Windows). Only generated `[Message]` types are contracts — runtime `RegisterType` registrations and `NonId` messages (no wire MessageId) are not listed.
+
 ## Cautions
 
 **`SerializePooled` returns a pooled buffer you must dispose.** The returned `PooledBuffer` owns a rented buffer — call `Dispose` after use (the buffer goes back to the pool). `Dispose` is idempotent and safe on any struct copy: copies share one ownership holder, so no matter which copy disposes, the pool return happens exactly once.

@@ -1,0 +1,9 @@
+#!/usr/bin/env sh
+# Regenerates Test/MessageProtocol.Tests/Contracts/message-catalog.json (ADR-0010).
+# Review the diff before committing: it is the contract-change evidence.
+set -eu
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repo_root"
+fixture="Test/MessageProtocol.Tests/bin/Release/net8.0/MessageProtocol.Tests.dll"
+dotnet build Test/MessageProtocol.Tests/MessageProtocol.Tests.csproj -c Release --nologo -v quiet
+exec dotnet run --project Test/MessageProtocol.ContractSnapshot/MessageProtocol.ContractSnapshot.csproj -c Release --no-build -- --assembly "$fixture" "$@"

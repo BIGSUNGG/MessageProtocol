@@ -20,6 +20,7 @@ namespace MessageProtocol.CodeGenerator.Metadata
     internal static class GeneratedMemberNameCollisions
     {
         public const string MessageIdName = "MessageId";
+        public const string LayoutFingerprintName = "LayoutFingerprint";
         public const string InitializeName = "Initialize";
         public const string SerializeName = "Serialize";
         public const string DeserializeName = "Deserialize";
@@ -88,10 +89,10 @@ namespace MessageProtocol.CodeGenerator.Metadata
 
                 // MessageId is always emitted as a static property and Initialize as a parameterless static method:
                 // any user member with that name is a duplicate definition, whatever its kind.
-                if (name == MessageIdName)
+                if (name == MessageIdName || name == LayoutFingerprintName)
                 {
                     collidingMember = member;
-                    generatedMemberName = MessageIdName;
+                    generatedMemberName = name;
                     return true;
                 }
 

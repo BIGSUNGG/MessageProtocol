@@ -1,0 +1,290 @@
+[
+  {
+    "messageId": 536871012,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.FlatMessage",
+    "layoutFingerprint": "9d125fe6a73a8128"
+  },
+  {
+    "messageId": 536871014,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.PointMessage",
+    "layoutFingerprint": "26d4c04456ec8978"
+  },
+  {
+    "messageId": 536871015,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.SettingsRecord",
+    "layoutFingerprint": "b1802230a2e5da1b"
+  },
+  {
+    "messageId": 536871016,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.GraphMessage",
+    "layoutFingerprint": "20575929461db35c"
+  },
+  {
+    "messageId": 536871017,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.MemberControlMessage",
+    "layoutFingerprint": "b017919f89f102c2"
+  },
+  {
+    "messageId": 536871035,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.DuplicateGenericPayloadsMessage",
+    "layoutFingerprint": "39e80fdba278755c"
+  },
+  {
+    "messageId": 536871036,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.ChainMessage",
+    "layoutFingerprint": "80967b304002d980"
+  },
+  {
+    "messageId": 536871037,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.WideChainMessage",
+    "layoutFingerprint": "77e5517b8fc2b599"
+  },
+  {
+    "messageId": 536871041,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.CommandEnvelope",
+    "layoutFingerprint": "c86b8685024df1a8"
+  },
+  {
+    "messageId": 536871043,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.SnapshotCollectionMessage",
+    "layoutFingerprint": "5799bb45a838e52b"
+  },
+  {
+    "messageId": 536871044,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.EventHost",
+    "layoutFingerprint": "c90f83fb2b9101a4"
+  },
+  {
+    "messageId": 536871045,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.SharedOutOfGraphHost",
+    "layoutFingerprint": "34c0c36983b96520"
+  },
+  {
+    "messageId": 536871046,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.SharedBaseDerivedHost",
+    "layoutFingerprint": "56220d64bce82540"
+  },
+  {
+    "messageId": 536871047,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.SharedBaseBaseHost",
+    "layoutFingerprint": "baf17373e0c3bc39"
+  },
+  {
+    "messageId": 536871048,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.SharedDispatchConcreteHost",
+    "layoutFingerprint": "d2531bce938074bd"
+  },
+  {
+    "messageId": 536871049,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.RecursiveTreeMessage",
+    "layoutFingerprint": "e9fdded6a27f6c12"
+  },
+  {
+    "messageId": 536871050,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.FlatPointMessage",
+    "layoutFingerprint": "a77adcf10f60e691"
+  },
+  {
+    "messageId": 536871064,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.DecimalCollectionsMessage",
+    "layoutFingerprint": "b2812f9b365c3cce"
+  },
+  {
+    "messageId": 536871065,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.StructElementCollectionsMessage",
+    "layoutFingerprint": "e081baad8558cb74"
+  },
+  {
+    "messageId": 536871066,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.JaggedArrayMessage",
+    "layoutFingerprint": "bc76db3180c3811e"
+  },
+  {
+    "messageId": 536871067,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.KeywordMemberMessage",
+    "layoutFingerprint": "52314419ad8e5219"
+  },
+  {
+    "messageId": 536871072,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.WriterAbortPoolIntegrityTests+AbortProbeMessage",
+    "layoutFingerprint": "5140abd91e6017e5"
+  },
+  {
+    "messageId": 536871812,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.NetStandardFixtures.FallbackCollections",
+    "layoutFingerprint": "38f35a2e943824d1"
+  },
+  {
+    "messageId": 537230757,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.NetStandardFixtures.CrossProjectRoot",
+    "layoutFingerprint": "52314419ad8e5219"
+  },
+  {
+    "messageId": 538931133,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.AutoStandalone",
+    "layoutFingerprint": "52314419ad8e5219"
+  },
+  {
+    "messageId": 620757093,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category5",
+    "typeName": "MessageProtocol.Tests.Fixtures.AllTypesMessage",
+    "layoutFingerprint": "acb0325d337cbac0"
+  },
+  {
+    "messageId": 1073741934,
+    "classId": 0,
+    "kind": "Parent",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.EventBase",
+    "layoutFingerprint": "30facd6019600558"
+  },
+  {
+    "messageId": 1084811321,
+    "classId": 0,
+    "kind": "Parent",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.AutoGroupRoot",
+    "layoutFingerprint": "52314419ad8e5219"
+  },
+  {
+    "messageId": 2147483759,
+    "classId": 0,
+    "kind": "Child",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.LoginEvent",
+    "layoutFingerprint": "64ab0f01a2bec2b2"
+  },
+  {
+    "messageId": 2147483760,
+    "classId": 0,
+    "kind": "Child",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.LogoutEvent",
+    "layoutFingerprint": "7bb71fc25eee8adf"
+  },
+  {
+    "messageId": 2147483775,
+    "classId": 0,
+    "kind": "Child",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.StartCommand",
+    "layoutFingerprint": "64ab0f01a2bec2b2"
+  },
+  {
+    "messageId": 2147483776,
+    "classId": 0,
+    "kind": "Child",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.StopCommand",
+    "layoutFingerprint": "7bb71fc25eee8adf"
+  },
+  {
+    "messageId": 2147483778,
+    "classId": 0,
+    "kind": "Child",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.WrapCommand",
+    "layoutFingerprint": "8ce72c11d0c02ce8"
+  },
+  {
+    "messageId": 2155538275,
+    "classId": 0,
+    "kind": "Child",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.AutoGroupElementB",
+    "layoutFingerprint": "a190aa021031c074"
+  },
+  {
+    "messageId": 2155538678,
+    "classId": 0,
+    "kind": "Child",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.AutoGroupElementA",
+    "layoutFingerprint": "45efac8952d3e60f"
+  },
+  {
+    "messageId": 2162767256,
+    "classId": 0,
+    "kind": "Child",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.CrossProjectElement",
+    "layoutFingerprint": "45efac8952d3e60f"
+  }
+]

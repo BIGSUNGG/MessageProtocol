@@ -3,7 +3,7 @@ project: DS_MessageProtocol
 type: architecture
 status: approved
 tags: [feature-spec, rewrite, parity]
-updated: 2026-11-10
+updated: 2026-11-29
 ---
 
 # Feature Spec — 재작성 프로젝트 지원 기능
@@ -192,6 +192,21 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | 생성기 TFM | netstandard2.1 | netstandard2.0 (분석기 표준) |
 | 수동 메시지 헤더 | 문서 미비 | 와이어 순서(헤더 바이트 → ID 3바이트) 기록 규칙 명문화 |
 | 버전 | 1.0.1 | 2.0.0 (패키지 아이디 3종 유지) |
+
+## F11. 메시지 계약 카탈로그 + 레이아웃 드리프트 검사 (라운드 2 · F01)
+
+| 항목 | 스펙 |
+| ----- | ---- |
+| `MessageContract` | `readonly record struct` — MessageId·ClassId·Kind·Category·TypeName·LayoutFingerprint |
+| `MessageCatalog.Snapshot()` | 선언된 계약 전체, `MessageId` 오름차순 고정. 단일 소스 = `MessageSerializer` 등록 테이블(두 번째 테이블 금지) |
+| 지문 방출 | 생성기가 타입별 `public const string LayoutFingerprint = "<16 hex>";` |
+| 지문 규격 | 정규 문자열(종류/멤버 순서/이름:타입:컬렉션형:제네릭인자 + 도달 그래프 섹션) → SHA-256 앞 8바이트. [ADR-0010](../05-Decisions/ADR-0010-Layout-Fingerprint.md) |
+| 드리프트 게이트 | `Test/MessageProtocol.Tests/Contracts/message-catalog.json` 골든과 `Snapshot()` 직렬화가 정확히 일치해야 통과, 불일치 메시지는 MessageId·필드를 명시 |
+| 스냅샷 갱신 | `scripts/update-contract-snapshot --update` (콘솔 프로젝트 `Test/MessageProtocol.ContractSnapshot`, `--assembly` 로 계약 어셈블리 로드). 테스트 어셈블리 출처: `Test/MessageProtocol.Tests` (NetStandardFixtures 포함) |
+| `Verify(expected)` | 차이 목록 반환, **예외 없음**. 런타임 핸드셰이크는 범위 밖 |
+| 카탈로그 범위 | 선언된 계약(= 지문 상수 보유 = 생성 `[Message]` 타입)만. 런타임 `RegisterType` 손수 타입·NonId 제외 |
+
+지문이 강제하는 것: 멤버 순서/타입 변경·필드 삭제/추가 → 지문 변화(골든 테스트 실패). 와이어 동일 리팩터링(주석·메서드 추가·멤버 이름 변경·필드↔프로퍼티) → 지문 불변. 이 동작 차이는 테스트가 고정한다.
 
 ## 관련
 

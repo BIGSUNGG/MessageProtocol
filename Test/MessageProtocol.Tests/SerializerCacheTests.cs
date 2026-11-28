@@ -185,7 +185,7 @@ public class SerializerCacheTests
 public class RegistrationRaceTests
 {
     [Fact]
-    public void concurrently_registering_the_same_type_with_different_delegates_fails_exactly_one_side_and_the_cache_holds_only_the_winner()
+    public async Task concurrently_registering_the_same_type_with_different_delegates_fails_exactly_one_side_and_the_cache_holds_only_the_winner()
     {
         var barrier = new Barrier(2);
         var failures = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
@@ -220,7 +220,7 @@ public class RegistrationRaceTests
 
         var first = Task.Run(() => Register(0));
         var second = Task.Run(() => Register(1_000));
-        Task.WaitAll(first, second);
+        await Task.WhenAll(first, second);
 
         // Exactly one side gets "already registered" — observing a different exception type means the registration itself is corrupted.
         var failure = Assert.Single(failures);

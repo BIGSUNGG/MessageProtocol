@@ -68,9 +68,9 @@ public class DeserializerFuzzTests
         var fallback = new MessageProtocol.NetStandardFixtures.FallbackCollections
         {
             Bulk = new List<int> { 1, -2, 3, int.MaxValue },
-            Texts = new List<string?> { "a", null, "ccc" },
+            Texts = new List<string> { "a", null!, "ccc" },
             Codes = new List<byte> { 250, 0 }.AsReadOnly(),
-            Tags = new[] { "x", null },
+            Tags = new[] { "x", null! },
             Samples = new[] { double.NaN, -0.0, double.NegativeInfinity },
         };
 

@@ -3,7 +3,7 @@ project: DS_MessageProtocol
 type: reference
 status: stable
 tags: [api]
-updated: 2026-11-10
+updated: 2026-11-29
 ---
 
 # Public API
@@ -57,6 +57,29 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 생성기가 partial에 구현을 붙이거나, 수동으로 동일 형태를 노출한 뒤 등록한다. 수동 구현 시 헤더는 와이어 순서(헤더 바이트 → ID 3바이트)로 직접 기록해야 한다. 판독 시에도 헤더를 검증해 타입 MessageId 와 비교할 것을 권장한다 — 생성 구현은 2.3.2 부터 이 검증으로 다른 타입 바이트의 조용한 재해석을 거부한다(KI-5).
 
 참조 추적 계약(수동 구현 시 필수): 중첩 객체 그래프의 공유·순환 참조는 `MessageSerializer.SerializeContext`·`DeserializeContext` 와 `ReferenceKind`(Null=0 · NewObject=1 · BackReference=2)로 복원한다. 쓰기는 참조 타입 멤버마다 ① null → `ReferenceKind.Null` 1바이트, ② `TryGetObjectId` 가 id 를 주면 `BackReference` + int32 id, ③ 처음이면 `RegisterObject` 후 `NewObject` + 페이로드 순서로 기록하고, 읽기는 같은 순서로 `RegisterNewObject`·`GetObject` 을 호출해야 한다(**양쪽 등록 순서가 동일해야 id 가 맞는다**). **null 은 컨텍스트에 등록·조회하면 안 된다** — `_firstObject is null` 이 빈 슬롯 sentinel 이라 null 등록 시 슬롯이 차지되지 않아 **id 1 이 중복 발급**되고 백레퍼런스가 다른 인스턴스로 해석된다(예외 없는 객체 그래프 손상 — Known-Issues KI-30). 세 메서드(`RegisterObject`·`TryGetObjectId`·`RegisterNewObject`)는 null 을 `ArgumentNullException` 으로 거부한다. 재귀 지점에서 중첩 깊이 계상(`EnterNestedObject`·`LeaveNestedObject`)도 호출해야 한다(KI-14·KI-25).
+
+## 메시지 계약 카탈로그
+
+등록된 메시지의 ID·타입·레이아웃을 런타임에 조회하는 표면. 별도 등록부는 없다 — 모든 답이 `MessageSerializer` 의 등록 테이블에서 나오므로 카탈로그와 디스패치가 어긋날 수 없다.
+
+| API | 반환 | 설명 |
+| ----- | ------ | ------ |
+| `MessageContract` (`readonly record struct`) | — | `uint MessageId`, `uint ClassId`, `MessageKind Kind`, `MessageCategory Category`, `string TypeName`, `string LayoutFingerprint` |
+| `MessageCatalog.Snapshot()` | `IReadOnlyList<MessageContract>` | 선언된 계약 전체, `MessageId` 오름차순 고정 |
+| `MessageCatalog.Contains(uint messageId)` | `bool` | 이 MessageId 가 선언된 계약인가 |
+| `MessageCatalog.GetTypeName(uint messageId)` | `string?` | 등록된 CLR 전체 이름, 없으면 `null` |
+| `MessageCatalog.Verify(IEnumerable<MessageContract> expected)` | `IReadOnlyList<string>` | 기대 스냅샷과의 차이 목록. **예외 없음** — 빈 목록이 일치 |
+
+계약의 정의와 지문 규격은 [ADR-0010](../05-Decisions/ADR-0010-Layout-Fingerprint.md) 이다.
+
+- **선언된 계약만 담는다**: 생성기가 만든 `[Message]` 타입(=`LayoutFingerprint` 상수를 가진 타입)이 계약이다. `MessageSerializer.RegisterType` 으로 런타임 등록된 손수 구현 타입은 카탈로그에 나타나지 않는다. NonId 타입은 와이어에 MessageId 가 없으므로 제외한다.
+- **레이아웃 지문**: 생성기가 `public const string LayoutFingerprint = "<16 hex>";` 를 방출한다. 멤버 순서·타입·필드 삭제/추가는 지문을 바꾸고, 주석·메서드·프로퍼티 **이름**만 바뀌는 리팩터링(와이어 동일)은 바꾸지 않는다. 정확한 정규 문자열은 ADR-0010 참조.
+- **`Verify` 메시지 형식** — MessageId 와 필드 이름이 항상 들어 있다.
+  `MessageId 0x20000068 LayoutFingerprint expected '780219066828d2a4' but was 'ab0a98f1165b5669'.` /
+  `MessageId 0x… (타입 이름) is in the expected snapshot but is not registered in this process.` /
+  `MessageId 0x… (타입 이름) is registered in this process but is missing from the expected snapshot.`
+- **드리프트 게이트**: `Test/MessageProtocol.Tests/Contracts/message-catalog.json` 골든 스냅샷과 `Snapshot()` 이 정확히 일치해야 테스트가 통과한다. 갱신은 `scripts/update-contract-snapshot --update`(또는 Windows `scripts\update-contract-snapshot.cmd --update`)로만 하고, 그 diff 를 리뷰에서 검토한다. 스냅샷 직렬화 형식은 `Test/MessageProtocol.ContractSnapshot/ContractSnapshotFile.cs` 하나에 있다(버전·배열 최상위, LF, 2칸 들여쓰기).
+- `Snapshot()`·`GetTypeName()` 은 지문 상수를 리플렉션으로 읽는다 — 제어 루프가 아니라 시작 시점·진단 시점에 호출하는 API 다.
 
 ## MessageSerializer
 

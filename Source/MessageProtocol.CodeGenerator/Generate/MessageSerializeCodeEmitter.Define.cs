@@ -32,6 +32,10 @@ namespace MessageProtocol.CodeGenerator.Generate
             sb.AppendLine($"{declarationIndent}{typeMeta.AccessibilityKeyword} partial {typeMeta.DeclarationKeyword} {typeMeta.DeclarationName}{baseAndInterfaces}");
             sb.AppendLine($"{declarationIndent}{{");
             sb.AppendLine($"{declarationIndent}    public {staticHidingModifier}static uint MessageId => {typeMeta.GetMessageId()};");
+            // Wire-layout fingerprint (ADR-0010): a build-time constant the runtime catalog can compare without the source.
+            // Shares the derived-type `new` rule with MessageId — a base message type emits the same const, and hiding it
+            // without `new` is CS0108 inside generated code.
+            sb.AppendLine($"{declarationIndent}    public {staticHidingModifier}const string LayoutFingerprint = \"{LayoutFingerprint.Compute(typeMeta, serializationGraph)}\";");
             if (typeMeta.CanUseModuleInitializer)
             {
                 sb.AppendLine($"{declarationIndent}    {Method.EmitOnModuleInitialize(typeMeta, indent + "     ", consumerAssembly)}");

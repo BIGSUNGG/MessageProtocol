@@ -147,6 +147,25 @@ Anything else (`Dictionary<,>`, nullable value types, …) is rejected with MSGP
 
 Choose the **generic** path when the static type is known (fastest, no boxing); choose the **object** path only when you genuinely need runtime-type dispatch (base-typed variables, routing by wire ID).
 
+## Contracts & drift detection (`MessageCatalog`)
+
+`MessageCatalog` is a read-only view over the serializer's own registration tables (no second registry), so it can never disagree with dispatch.
+
+| API | Returns | Purpose |
+| --- | ------- | ------- |
+| `MessageContract` (readonly record struct) | — | `MessageId`, `ClassId`, `Kind`, `Category`, `TypeName`, `LayoutFingerprint` |
+| `MessageCatalog.Snapshot()` | `IReadOnlyList<MessageContract>` | Every declared contract, ascending by `MessageId` |
+| `MessageCatalog.Contains(id)` / `GetTypeName(id)` | `bool` / `string?` | Is this id a declared contract / what type is it |
+| `MessageCatalog.Verify(expected)` | `IReadOnlyList<string>` | Human-readable differences vs. an expected snapshot — **never throws**; empty list = match |
+
+**Layout fingerprint.** The generator emits `public const string LayoutFingerprint = "<16 hex>";` on every generated message type — SHA-256 (first 8 bytes) of a canonical string over the root type plus every reachable graph type, in declaration kind + wire member order. A member reorder, type change, or field add/remove changes it; a comment, extra method, renamed member, or field↔property swap does **not** (wire identical). Spec: `Document/05-Decisions/ADR-0010-Layout-Fingerprint.md`.
+
+**Only declared contracts appear**: generated `[Message]` types (those carrying the constant). Types registered at runtime through `RegisterType` and `NonId` messages (no wire MessageId) are not contracts.
+
+**Drift gate (this repo).** `Test/MessageProtocol.Tests/Contracts/message-catalog.json` is the checked-in golden; the test compares it byte-for-byte against `Snapshot()` serialization and names the MessageId and field that changed. Regenerate only with `scripts/update-contract-snapshot --update` and review the diff — that diff is the contract change. Never hand-edit the JSON.
+
+**Handshake (out of scope for the library).** Ship the JSON (or a `MessageContract[]`) with the build and call `Verify` on startup to compare a client and a server; the library itself performs no runtime handshake.
+
 ## Exceptions & Errors
 
 ### Compile-time diagnostics (MSGPROT001–018)

@@ -33,6 +33,13 @@
     </ProjectReference>
     <!-- Unity/netstandard2.1 프로필에서 생성된 폴백 코드(CollectionsMarshal 없음)를 실행으로 검증하는 픽스처 어셈블리 -->
     <ProjectReference Include="..\MessageProtocol.NetStandardFixtures\MessageProtocol.NetStandardFixtures.csproj" />
+    <!-- 계약 골든 스냅샷 직렬화·파싱 — 갱신 도구와 테스트가 같은 포맷을 쓴다 (ADR-0010) -->
+    <ProjectReference Include="..\MessageProtocol.ContractSnapshot\MessageProtocol.ContractSnapshot.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 계약 골든 파일: 테스트가 바이너리 옆에서 읽는다 -->
+    <None Update="Contracts\message-catalog.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
