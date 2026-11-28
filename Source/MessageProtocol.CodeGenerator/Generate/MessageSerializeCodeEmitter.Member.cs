@@ -204,6 +204,18 @@ namespace MessageProtocol.CodeGenerator.Generate
                 return string.Empty;
             }
 
+            // A zero-wire element type makes the length guard (KI-17/KI-48) unable to bound anything: the true lower bound is
+            // 0, so the frame is unreadable and clamping the bound to 1 rejected every legal frame instead (MSGPROT021).
+            static string ReportZeroWireElement(
+                ITypeSymbol typeSymbol,
+                EmitState state,
+                Location diagnosticLocation,
+                string memberDisplayName)
+            {
+                state.ReportZeroWireElement(diagnosticLocation, GetTypeDisplayName(typeSymbol), memberDisplayName);
+                return string.Empty;
+            }
+
             // ------- In-graph objects (reference tracking) -------
             //
             // The write/read skeletons of all three reference-tracking paths (in-graph, out-of-graph delegation,
@@ -506,6 +518,11 @@ namespace MessageProtocol.CodeGenerator.Generate
 
                 var itemName = $"__item{uid}";
                 int minSize = GetMinimumElementWireSize(elementType, graph);
+                if (minSize == 0)
+                {
+                    return ReportZeroWireElement(elementType, state, diagnosticLocation, memberDisplayName);
+                }
+
                 // A jagged element is itself an array, so the outer array is created from the *innermost* element type with the
                 // length on the outermost rank only (`int[][]` → `new int[len][]`); see GetArrayCreation (Known-Issues KI-49).
                 string arrayCreation = GetArrayCreation(elementTypeName, elementType, $"__len{uid}");
@@ -736,6 +753,11 @@ namespace MessageProtocol.CodeGenerator.Generate
 
                 var itemName = $"__item{uid}";
                 int minSize = GetMinimumElementWireSize(elementType, graph);
+                if (minSize == 0)
+                {
+                    return ReportZeroWireElement(elementType, state, diagnosticLocation, memberDisplayName);
+                }
+
                 return $@"{indent}{{
 {indent}    int __c{uid} = reader.ReadInt32();
 {indent}    if (__c{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
@@ -978,9 +1000,10 @@ namespace MessageProtocol.CodeGenerator.Generate
 
                     inProgress.Remove(typeSymbol);
 
-                    // A struct with no wire bytes would turn the guard into a no-op; clamp at 1 so it still bounds the
-                    // allocation (an element always occupies at least one array slot).
-                    return System.Math.Max(1, sum);
+                    // True lower bound: 0 for a struct with no wire bytes. The old Math.Max(1, sum) clamp over-estimated and
+                    // rejected every legal frame of such a collection (MP-ARCH-001); the callers now reject that element
+                    // type at generation time instead (MSGPROT021).
+                    return sum;
                 }
 
                 // 6) Anything else: assume the smallest possible footprint instead of rejecting legal frames.

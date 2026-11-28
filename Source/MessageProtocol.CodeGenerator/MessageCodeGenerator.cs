@@ -237,9 +237,12 @@ namespace MessageProtocol.CodeGenerator
             {
                 foreach (var unsupported in unsupportedMembers)
                 {
-                    var descriptor = unsupported.Kind == UnsupportedMemberKind.NotAssignable
-                        ? DiagnosticDescriptors.NotAssignableMember
-                        : DiagnosticDescriptors.UnsupportedMemberType;
+                    var descriptor = unsupported.Kind switch
+                    {
+                        UnsupportedMemberKind.NotAssignable => DiagnosticDescriptors.NotAssignableMember,
+                        UnsupportedMemberKind.ZeroWireElement => DiagnosticDescriptors.ZeroWireElementType,
+                        _ => DiagnosticDescriptors.UnsupportedMemberType,
+                    };
                     context.ReportDiagnostic(Diagnostic.Create(
                         descriptor,
                         unsupported.Location,

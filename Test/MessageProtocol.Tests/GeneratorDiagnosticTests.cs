@@ -2462,4 +2462,29 @@ public class GeneratorDiagnosticTests
         Assert.Empty(compileErrors);
         Assert.Contains("global::Lib.IConstraint", generated);
     }
+
+    [Fact]
+    public void MSGPROT021_zero_wire_element_collections_are_rejected_at_generation()
+    {
+        // audit(MP)-ARCH-001: `Math.Max(1, sum)` clamped a struct with no wire members to a 1-byte lower bound, so a legal
+        // `EmptyElement[]` frame (header + count only, verified 8 bytes 20-69-5F-27-01-00-00-00) failed the read guard
+        // with EndOfStreamException "Collection length prefix exceeds the remaining buffer." — every legal frame.
+        // The true lower bound is 0, which makes the guard useless, so that element type is rejected at generation instead.
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + """
+            public struct EmptyElement { }
+            public struct OuterOfEmpty { public EmptyElement Inner { get; set; } }
+
+            [Message(MessageKind.Standalone, 611)]
+            public partial class ZeroWireCollectionMessage
+            {
+                public EmptyElement[]? ArrayValues { get; set; }
+                public System.Collections.Generic.List<EmptyElement>? ListValues { get; set; }
+                public OuterOfEmpty[]? NestedValues { get; set; }
+            }
+            """ + Footer);
+
+        Assert.Contains(diagnostics, d => d.Id == "MSGPROT021");
+        Assert.DoesNotContain("partial class ZeroWireCollectionMessage", generated);
+        Assert.Empty(compileErrors);
+    }
 }

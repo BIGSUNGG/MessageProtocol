@@ -151,5 +151,13 @@ namespace MessageProtocol.CodeGenerator
             category: Category,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor ZeroWireElementType = new(
+            id: "MSGPROT021",
+            title: "Collection element type occupies zero wire bytes",
+            messageFormat: "Collection member '{1}' has element type '{0}', which has no serialized members: every element occupies zero wire bytes, so the collection cannot be read back — the read guard degenerates to a no-op and every frame is rejected as truncated. Give the element type at least one serialized member, or remove the collection member.",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
     }
 }
