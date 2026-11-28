@@ -214,7 +214,7 @@ The generated text is deterministic. The generator also validates your protocol 
 | `MSGPROT014` | Duplicate composed wire MessageId across two message types |
 | `MSGPROT016` | full-name hash collision — rename one type or assign an explicit id (`[Message(id: …)]`) |
 | `MSGPROT017` | child message hash resolved to `0` (reserved) — rename or assign an explicit id |
-| `MSGPROT021` | Collection element type has no serialized members (zero wire bytes), so the length guard cannot work and every frame of that type would be rejected as truncated | Give the element type a serialized member, or drop the collection |
+| `MSGPROT021` | Collection element type has no serialized members (zero wire bytes) — the length guard cannot work, so every frame of that type would be rejected as truncated. Give the element a serialized member or drop the collection |
 | `MSGPROT018` | `[Message]` arguments do not match the kind (`NonId` with `id`/`category`, or an undefined `MessageKind` value) |
 
 ### Runtime `MessageSerializer`
