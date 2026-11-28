@@ -34,6 +34,18 @@ namespace MessageProtocol.Serialize
             return false;
         }
 
+        internal static bool TryGetRegisteredGenericType(uint messageId, uint classId, out Type type)
+        {
+            if (_registeredGenericIds.TryGetValue(GenericDispatchKey(messageId, classId), out Type? registered))
+            {
+                type = registered;
+                return true;
+            }
+
+            type = null!;
+            return false;
+        }
+
         internal static uint GetRegisteredClassId(Type type)
         {
             return _genericClassIds.TryGetValue(type, out uint classId) ? classId : 0;

@@ -21,6 +21,8 @@ namespace MessageProtocol
     /// one-shot dump for logs. Nothing here dispatches or deserializes, and nothing here throws for bad input.
     /// </summary>
     /// <remarks>
+    /// <see cref="TryPeek"/> answers "what does this frame claim to be"; <see cref="TryValidate"/> answers "are these bytes
+    /// a frame at all" for callers that never read the header, and both apply the same header rules.
     /// <see cref="TryValidate"/> applies the rules that need **no target type**: header present, flag nibble a single
     /// defined kind, header bytes complete for that kind. Everything else the deserializer guards (a header that does not
     /// match the requested type, NonId trailing bytes — KI-5 — reference tags, UTF-8, length prefixes — KI-36) depends on
@@ -61,31 +63,20 @@ namespace MessageProtocol
         }
 
         /// <summary>
-        /// Structural validation of a whole frame. False means the bytes are not a frame this library could have written;
-        /// a true result does not promise the payload decodes for a specific type (see the remarks).
+        /// Structural validation of a whole frame — the header rules of <see cref="TryPeek"/> without the decoded header.
+        /// False means the bytes are not a frame this library could have written; a true result does not promise the payload
+        /// decodes for a specific type (see the remarks). Payload length is not validated separately: it is whatever the
+        /// frame holds, and the rules that constrain it belong to the target type.
         /// </summary>
         public static bool TryValidate(ReadOnlySpan<byte> frame, out string? error)
         {
-            if (!TryPeek(frame, out FrameHeader header, out error))
-            {
-                return false;
-            }
-
-            // A 1-byte NonId frame is legal (a NonId message with no members writes no payload), so there is nothing left to
-            // check beyond the header itself — the payload rules all need the target type.
-            if (header.PayloadOffset + header.PayloadLength != frame.Length)
-            {
-                error = "Frame header claims a payload of " + header.PayloadLength + " byte(s) at offset "
-                    + header.PayloadOffset + " but the frame holds " + frame.Length + " byte(s).";
-                return false;
-            }
-
-            return true;
+            return TryPeek(frame, out _, out error);
         }
 
         /// <summary>
-        /// Log-friendly dump: header summary, type name resolved through <see cref="MessageCatalog"/> (numeric id only when
-        /// unregistered), and the first <c>32</c> payload bytes in hex. Malformed input yields one line saying why.
+        /// Log-friendly dump: header summary, type name resolved through <see cref="MessageCatalog"/>, then through the
+        /// registration table for a dispatch-only registration (marked <c>(not a declared contract)</c>), and the first
+        /// <c>32</c> payload bytes in hex. Malformed input yields one line saying why.
         /// </summary>
         public static string FormatDump(ReadOnlySpan<byte> frame)
         {
@@ -144,8 +135,23 @@ namespace MessageProtocol
 
         static string ResolveTypeName(FrameHeader header)
         {
-            string? typeName = MessageCatalog.GetTypeName(header.MessageId!.Value);
-            return typeName ?? "unregistered";
+            uint messageId = header.MessageId!.Value;
+            string? declaredName = MessageCatalog.GetTypeName(messageId);
+            if (declaredName is not null)
+            {
+                return declaredName;
+            }
+
+            // Registered but not declared (a hand-written RegisterType message, or a generic construction): dispatch works while
+            // the catalog deliberately omits it (ADR-0010 §6), so the dump names it and says what it is not.
+            bool genericFrame = header.PayloadOffset == MessageWireFormat.GenericIdHeaderSize;
+            if (MessageSerializer.TryGetRegisteredType(messageId, out Type type)
+                || (genericFrame && MessageSerializer.TryGetRegisteredGenericType(messageId, header.ClassId, out type)))
+            {
+                return (type.FullName ?? type.Name) + " (not a declared contract)";
+            }
+
+            return "unregistered";
         }
 
         static char HexDigit(int value)

@@ -109,6 +109,20 @@ public sealed class MessageFrameTests
     }
 
     [Fact]
+    public void Validate_Accepts_A_Header_Only_Id_Frame_Because_Payload_Rules_Need_A_Type()
+    {
+        // A 4-byte Id header with no payload is structurally a frame. Validation cannot judge the payload without the
+        // target type, so it owns no length invariant of its own — the length is whatever the frame holds (F05).
+        byte[] frame = { 0x20, 0x00, 0x00, 0x01 };
+
+        Assert.True(MessageFrame.TryValidate(frame, out string? error));
+        Assert.Null(error);
+
+        Assert.True(MessageFrame.TryPeek(frame, out FrameHeader header, out _));
+        Assert.Equal(0, header.PayloadLength);
+    }
+
+    [Fact]
     public void Dump_Names_The_Registered_Type_And_Previews_The_Payload()
     {
         byte[] frame = FlatMessage.Serialize(new FlatMessage { Value = 0x2A });
@@ -154,13 +168,32 @@ public sealed class MessageFrameTests
     {
         byte[] genericFrame = GenericEnvelope<FlatMessage>.Serialize(new GenericEnvelope<FlatMessage> { Note = "d" });
 
+        string dump = MessageFrame.FormatDump(genericFrame);
         Assert.Contains(
             "| classId " + MessageSerializer.GetGenericClassId<GenericEnvelope<FlatMessage>>() + " | payload ",
-            MessageFrame.FormatDump(genericFrame));
+            dump);
+        // A closed construction is registered for dispatch but is not a declared contract (ADR-0010 §6).
+        Assert.Contains("(not a declared contract)", dump);
 
         Assert.Equal(
             "frame 0 byte(s) | unreadable: Frame is empty; a message frame needs at least a header byte.",
             MessageFrame.FormatDump(ReadOnlySpan<byte>.Empty));
+    }
+
+    [Fact]
+    public void Dump_Names_A_Dispatch_Only_Registration_As_Not_A_Declared_Contract()
+    {
+        ManualRuntimeMessage.EnsureRegistered();
+        byte[] frame = ManualRuntimeMessage.Serialize(new ManualRuntimeMessage { Value = 2 });
+
+        string dump = MessageFrame.FormatDump(frame);
+
+        // The catalog lookup fails on purpose (a hand-written type has no fingerprint), so the dump has to fall back to
+        // the registration table and say the type is not a declared contract instead of calling it unregistered (F05).
+        Assert.Contains(
+            "messageId 0x" + ManualRuntimeMessage.MessageId.ToString("X8") + " ("
+            + typeof(ManualRuntimeMessage).FullName + " (not a declared contract))",
+            dump);
     }
 
     [Fact]
