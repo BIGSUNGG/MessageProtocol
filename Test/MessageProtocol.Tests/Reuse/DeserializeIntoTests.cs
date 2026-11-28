@@ -150,6 +150,68 @@ namespace MessageProtocol.Tests.Reuse
         }
 
         [Fact]
+        public void Reuse_Keeps_A_NonWire_Member_That_The_Wire_Cannot_Carry()
+        {
+            var target = new MemberControlMessage { Kept = 1, Excluded = 42 };
+            byte[] frame = MemberControlMessage.Serialize(new MemberControlMessage { Kept = 9, Excluded = -1 });
+
+            new MessageBufferReader(frame).DeserializeInto(target);
+
+            Assert.Equal(9, target.Kept);
+            // [MessageIgnore] has no wire slot, so nothing is written to it: the documented contract is that the
+            // previous value survives a reuse (F02).
+            Assert.Equal(42, target.Excluded);
+        }
+
+        [Fact]
+        public void TryDeserializeInto_Throws_For_Configuration_Errors_And_Returns_False_Only_For_Bad_Frames()
+        {
+            // Documented split (Public-API · F02): a rejected frame is `false`; a caller or configuration error throws.
+            byte[] payload = Frame(8, null, null, null);
+
+            PoolReuseMessage? nullTarget = null;
+            Assert.Throws<ArgumentNullException>(() =>
+            {
+                var nullTargetReader = new MessageBufferReader(payload);
+                MessageSerializer.TryDeserializeInto(ref nullTargetReader, nullTarget!, out _);
+            });
+
+            // ManualStandalone holds no populate delegate anywhere in this suite, so this is configuration, not a bad frame.
+            var missingPopulate = new ManualStandalone();
+            Assert.Throws<InvalidOperationException>(() =>
+            {
+                var standaloneReader = new MessageBufferReader(payload);
+                MessageSerializer.TryDeserializeInto(ref standaloneReader, missingPopulate, out _);
+            });
+        }
+
+        [Fact]
+        public void RegisterPopulate_Makes_A_HandWritten_Type_Reusable()
+        {
+            MessageSerializer.RegisterPopulate<ManualRuntimeMessage>(ManualRuntimeMessage.Populate);
+            byte[] frame = ManualRuntimeMessage.Serialize(new ManualRuntimeMessage { Value = 7 });
+            var target = new ManualRuntimeMessage { Value = 0 };
+
+            new MessageBufferReader(frame).DeserializeInto(target);
+
+            Assert.Equal(7, target.Value);
+        }
+
+        [Fact]
+        public void RegisterPopulate_Rejects_ADifferent_Delegate_For_The_Same_Type()
+        {
+            MessageSerializer.RegisterPopulate<ManualRuntimeMessage>(ManualRuntimeMessage.Populate);
+            // The same delegate twice is idempotent: a module initializer may run again after a reload.
+            MessageSerializer.RegisterPopulate<ManualRuntimeMessage>(ManualRuntimeMessage.Populate);
+
+            var exception = Assert.Throws<InvalidOperationException>(() =>
+                MessageSerializer.RegisterPopulate<ManualRuntimeMessage>(
+                    static (ref MessageBufferReader reader, ManualRuntimeMessage target) => { }));
+
+            Assert.Contains("already registered a different populate delegate", exception.Message);
+        }
+
+        [Fact]
         public void Reuse_Allocates_No_New_Root_Instance()
         {
             // Nested objects are always new instances, so the payload keeps Poco null: what remains is the root allocation
