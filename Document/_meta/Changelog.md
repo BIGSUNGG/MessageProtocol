@@ -2,18 +2,31 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-29 (4) (라운드 2 · 리뷰 지적 해소 — F01/F02/F05 문서·계약 정합)
+
+- **카탈로그 = 선언된 계약 한정(F01-1·F01-3)** — `MessageCatalog` 클래스 요약·`Snapshot()` 요약·`Public-API` 를 "지문 상수를 가진 생성 타입만" 으로 한정했다. 런타임 `RegisterType` 손수 타입과 닫힌 제네릭 구성은 디스패치만 되고 카탈로그·`Verify` 대상이 아니다(ADR-0010 §6 이 이미 정한 의도, **ADR 개정 없음**). 생성 계약과 손수 등록이 함께 등록된 프로세스에서 둘이 섞이지 않음을 `A_HandWritten_Runtime_Registration_Dispatches_But_Stays_Out_Of_The_Catalog` 가 고정한다.
+- **`Verify` 중복 id(F01-4)** — `expected` 에 같은 MessageId 가 두 번 있으면 조용한 last-wins 대신 `MessageId 0x… appears more than once in the expected snapshot; …` 오류 줄을 낸다. `expected` 가 선언 계약의 권위라는 점을 XML 문서·`Public-API`·`Feature-Spec` 에 명시. `Verify_Reports_ADuplicate_MessageId_In_The_Expected_Snapshot` 가 고정.
+- **지문 정규 문자열 표기(F01-2)** — `Feature-Spec` F11 의 "이름:타입:컬렉션형:제네릭인자" 에서 멤버 이름을 지웠다. ADR-0010 §3 과 `LayoutFingerprint` 코드 모두 멤버 이름을 넣지 않는다(이름은 와이어 값이 아니다).
+- **재사용 의미론(F02-1·F02-2)** — `Public-API`·`Feature-Spec` 에 "와이어에 없는 멤버는 이전 값 유지"를 명시(`[MessageIgnore]`·비와이어 프로퍼티)하고 `Reuse_Keeps_A_NonWire_Member_That_The_Wire_Cannot_Carry` 로 고정. `TryDeserializeInto` 계약을 정확화: 프레임 거부만 `false`, 구성 오류(`target` null → `ArgumentNullException`, populate 미등록 → `InvalidOperationException`)는 예외 — `TryDeserializeInto_Throws_For_Configuration_Errors_And_Returns_False_Only_For_Bad_Frames` 가 고정.
+- **`RegisterPopulate`(F02-3)** — `Feature-Spec` F12 에서 "`SerializerCache<T>` 정적 생성자의 리플렉션 대체 경로도 `Populate` 를 채운다"는 사실과 다른 서술을 삭제했다. 그 경로는 Serialize·Deserialize·MessageId 만 채운다 — 손수 구현 타입은 `RegisterPopulate` 를 직접 호출해야 한다(`RegisterPopulate_Makes_A_HandWritten_Type_Reusable`, `RegisterPopulate_Rejects_ADifferent_Delegate_For_The_Same_Type`).
+- **`TryValidate`(F05-1)** — `MessageFrame.TryValidate` 의 죽은 분기(`PayloadOffset + PayloadLength != frame.Length` 는 정의상 항상 거짓)를 삭제하고 `TryPeek` 위임으로 단일화했다. 두 API 의 존재 이유(헤더가 필요한가)를 XML remark 에 명시. `Public-API`·`Feature-Spec`·이 파일에서 "payload 길이 정합" 을 삭제했다.
+- **덤프 등록 폴백(F05-3)** — `FormatDump` 가 카탈로그 조회에 실패하면 등록 테이블(손수 타입·닫힌 제네릭 구성)로 폴백해 타입 이름 + `(not a declared contract)` 를 찍고, 그 뒤에야 `(unregistered)` 로 떨어진다. `MessageSerializer.TryGetRegisteredGenericType`(internal)을 추가하고 `Dump_Names_A_Dispatch_Only_Registration_As_Not_A_Declared_Contract`·`Dump_Explains_AGeneric_Frame_Construction_And_A_Broken_Frame` 가 고정한다.
+- **`FormatDump` hex 주의(F05-4)** — hex 미리보기가 payload 원문이라는 점과 외부 공유 전 민감 값 검토를 `Public-API`·`Feature-Spec` 에 명시.
+- **문서 오타(X-3)** — 2026-11-29 (2) 항목의 `SerializerPrefill` → `SerializerCachePrefill`.
+- **테스트** — 421 → **429**(net8.0·net9.0 각각, 실패 0·건너뜀 0). 이빨 확인(각각 되돌리고 해당 테스트 실패 확인 후 복구): `Verify` 의 중복 id 검출을 지우면 1건 실패, `ResolveTypeName` 의 등록 테이블 폴백을 지우면 2건 실패, `TryValidate` 에 payload 길이 불변식을 다시 넣으면 1건 실패.
+
 ## 2026-11-29 (3) (라운드 2 · F05 프레임 판독·비예외 검증·덤프)
 
 - **신규 공개 표면** — `FrameHeader`(readonly record struct)·`MessageFrame.TryPeek/TryValidate/FormatDump`(`Source/MessageProtocol.Core/Diagnostics/MessageFrame.cs`), `MessageWireFormat.TryReadKind/TryReadCategory/TryReadMessageId/TryReadClassId/TryReadHeader/TryDecodeKind`. 와이어 포맷·기존 시그니처 불변 — 전부 읽기 전용 진단이다.
 - **규칙 복제 방지** — 헤더 해독은 `MessageWireFormat.TryReadHeader` 한 곳에 있고, `MessageFrame` 과 object 디스패치 라우팅(`ReadMessageIdFromHeader`, generic ClassId 판독 2곳)이 같은 해독기를 쓴다. 디스패치의 손수 조립(`data[1] << 16 | …`)이 사라졌다. NonId 경계 판정은 종전대로 `HasEmbeddedMessageId` 하나를 양쪽이 공유한다.
-- **검증 경계** — `TryValidate` 는 대상 타입 없이 판정 가능한 것만 본다(헤더 존재·정의된 flag 니블·종류별 헤더 완비·payload 길이 정합). 타입 대조(KI-5)와 payload 규칙(KI-36)은 대상 타입이 필요하므로 `Deserialize` 계열에 남는다 — 문서에 명시.
-- **덤프** — 2줄 고정 포맷. 카테고리는 숫자로 찍는다(`MessageCategory.CategoryMask` 가 0x0F 별칭이라 `ToString()` 이 `Category15` 대신 `CategoryMask` 를 낼 수 있음 — 테스트가 골든으로 고정). 미등록 MessageId 는 `(unregistered)` 로 숫자만 남기고, 제네릭은 `classId` 세그먼트가 붙는다.
+- **검증 경계** — `TryValidate` 는 대상 타입 없이 판정 가능한 것만 본다(헤더 존재·정의된 flag 니블·종류별 헤더 완비). payload 길이는 별도 불변식이 아니다 — 프레임이 담은 만큼이 길이이고, 길이를 제약하는 규칙은 대상 타입에 속한다. 타입 대조(KI-5)와 payload 규칙(KI-36)은 대상 타입이 필요하므로 `Deserialize` 계열에 남는다 — 문서에 명시.
+- **덤프** — 2줄 고정 포맷. 카테고리는 숫자로 찍는다(`MessageCategory.CategoryMask` 가 0x0F 별칭이라 `ToString()` 이 `Category15` 대신 `CategoryMask` 를 낼 수 있음 — 테스트가 골든으로 고정). 미등록 MessageId 는 `(unregistered)` 로 숫자만 남기고, 제네릭은 `classId` 세그먼트가 붙는다. 등록 테이블 폴백과 `(not a declared contract)` 표기는 2026-11-29 (4) 에서 추가했다.
 - **테스트** — 406 → **421**(net8.0·net9.0 각각, 실패 0·건너뜀 0): `Frames/MessageFrameTests.cs` 10건(15케이스). 깨진 입력 100케이스 무작위 + 실제 프레임의 모든 잘림 길이에서 예외 0. 이빨 확인: `TryPeek` 이 해독한 `headerSize` 를 무시하게 되돌리면 6건 실패, 복구 후 전건 통과.
 - **생성기 영향 없음** — `Source/Shared/MessageWireFormat.cs` 는 생성기에도 링크되지만 추가된 멤버는 생성기가 쓰지 않는다(빌드 경고 0 유지, Roslyn 4.3/netstandard2.0 컴파일 확인).
 
 ## 2026-11-29 (2) (라운드 2 · F02 기존 인스턴스 역직렬화)
 
-- **신규 공개 API** — `MessageBufferReader.DeserializeInto<T>(T)` 확장, `MessageSerializer.TryDeserializeInto<T>(ref MessageBufferReader, T, out string?)`, `MessageSerializer.RegisterPopulate<T>(TypedPopulateRefAction<T>)`, `SerializerPrefill` 계열의 `TypedPopulateRefAction<T>(ref MessageBufferReader, T)` (`Source/MessageProtocol.Core/Serialize/MessageSerializer.DeserializeInto.cs`, `MessageSerializer.Cache.cs`). 기존 공개 시그니처·와이어 포맷·프레임 레이아웃 불변(ADR-0006 동결 유지) — 재사용은 이미 쓰던 읽기 순서를 그대로 소비한다.
+- **신규 공개 API** — `MessageBufferReader.DeserializeInto<T>(T)` 확장, `MessageSerializer.TryDeserializeInto<T>(ref MessageBufferReader, T, out string?)`, `MessageSerializer.RegisterPopulate<T>(TypedPopulateRefAction<T>)`, `SerializerCachePrefill` 계열의 `TypedPopulateRefAction<T>(ref MessageBufferReader, T)` (`Source/MessageProtocol.Core/Serialize/MessageSerializer.DeserializeInto.cs`, `MessageSerializer.Cache.cs`). 기존 공개 시그니처·와이어 포맷·프레임 레이아웃 불변(ADR-0006 동결 유지) — 재사용은 이미 쓰던 읽기 순서를 그대로 소비한다.
 - **가드 재사용** — 생성기는 헤더 검증(타입 불일치·제네릭 ClassId)을 `__ReadPayloadHeader_<suffix>` 로 뽑아 `Deserialize` 와 재사용 경로가 **같은 메서드**를 호출한다(복제 없음). NonId 잔여 바이트 검사(KI-5)도 타입 진입점과 같은 규칙·문구를 쓴다. 그래서 재사용 경로가 별도 검증을 갖지 않는다.
 - **의미론** — 완전 덮어쓰기(와이어가 `null` 인 참조형 멤버는 `null`, 이전 값 잔존 0), 기존 `List<T>` 인스턴스는 `Clear()` 후 재사용(인스턴스 동일·재할당 0), 배열·비`List` 구현은 교체, 중첩 객체는 항상 새 인스턴스. 거부는 롤백이 아니다(헤더 거부 → target 불변, 페이로드 중간 실패 → 부분 반영, 리더는 진행되지 않음) — `Feature-Spec` F12·`Public-API` 에 계약으로 명시.
 - **생성기** — `MessageSerializeCodeEmitter.Member.cs` 의 List 판독 3개 분기가 `member as List<T>` 로 기존 인스턴스를 먼저 시도하고, 없을 때만 새로 만든다. `RegisterPopulate` 호출을 모듈 이니셜라이저에 1줄 추가(참조형 루트만). `SerializerCache<T>.Populate` 는 `Deserialize<T>` 경로에 영향이 없다(핫 경로의 분기는 델리게이트 null 검사 1회, 대상 할당 0 유지).

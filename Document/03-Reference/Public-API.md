@@ -60,7 +60,7 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 
 ## 메시지 계약 카탈로그
 
-등록된 메시지의 ID·타입·레이아웃을 런타임에 조회하는 표면. 별도 등록부는 없다 — 모든 답이 `MessageSerializer` 의 등록 테이블에서 나오므로 카탈로그와 디스패치가 어긋날 수 없다.
+등록된 메시지의 ID·타입·레이아웃을 런타임에 조회하는 표면. 별도 등록부는 없다 — 모든 답이 `MessageSerializer` 의 등록 테이블에서 나온다. 카탈로그는 **선언된 계약**(= 지문 상수를 가진 생성 타입, ADR-0010 §6)만 담으므로 그 범위에서는 디스패치와 어긋날 수 없고, 손수 `RegisterType` 타입·제네릭 구성은 디스패치되지만 카탈로그·드리프트 검사 대상이 아니다.
 
 | API | 반환 | 설명 |
 | ----- | ------ | ------ |
@@ -68,7 +68,7 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 | `MessageCatalog.Snapshot()` | `IReadOnlyList<MessageContract>` | 선언된 계약 전체, `MessageId` 오름차순 고정 |
 | `MessageCatalog.Contains(uint messageId)` | `bool` | 이 MessageId 가 선언된 계약인가 |
 | `MessageCatalog.GetTypeName(uint messageId)` | `string?` | 등록된 CLR 전체 이름, 없으면 `null` |
-| `MessageCatalog.Verify(IEnumerable<MessageContract> expected)` | `IReadOnlyList<string>` | 기대 스냅샷과의 차이 목록. **예외 없음** — 빈 목록이 일치 |
+| `MessageCatalog.Verify(IEnumerable<MessageContract> expected)` | `IReadOnlyList<string>` | 기대 스냅샷과의 차이 목록. **예외 없음** — 빈 목록이 일치. `expected` 는 선언 계약의 권위다: 여기 없는 등록은 차이로 보고하고, 같은 MessageId 를 두 번 넣는 것 자체가 오류 줄이다 |
 
 계약의 정의와 지문 규격은 [ADR-0010](../05-Decisions/ADR-0010-Layout-Fingerprint.md) 이다.
 
@@ -77,7 +77,8 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 - **`Verify` 메시지 형식** — MessageId 와 필드 이름이 항상 들어 있다.
   `MessageId 0x20000068 LayoutFingerprint expected '780219066828d2a4' but was 'ab0a98f1165b5669'.` /
   `MessageId 0x… (타입 이름) is in the expected snapshot but is not registered in this process.` /
-  `MessageId 0x… (타입 이름) is registered in this process but is missing from the expected snapshot.`
+  `MessageId 0x… (타입 이름) is registered in this process but is missing from the expected snapshot.` /
+  `MessageId 0x… appears more than once in the expected snapshot; …`
 - **드리프트 게이트**: `Test/MessageProtocol.Tests/Contracts/message-catalog.json` 골든 스냅샷과 `Snapshot()` 이 정확히 일치해야 테스트가 통과한다. 갱신은 `scripts/update-contract-snapshot --update`(또는 Windows `scripts\update-contract-snapshot.cmd --update`)로만 하고, 그 diff 를 리뷰에서 검토한다. 스냅샷 직렬화 형식은 `Test/MessageProtocol.ContractSnapshot/ContractSnapshotFile.cs` 하나에 있다(버전·배열 최상위, LF, 2칸 들여쓰기).
 - `Snapshot()`·`GetTypeName()` 은 지문 상수를 리플렉션으로 읽는다 — 제어 루프가 아니라 시작 시점·진단 시점에 호출하는 API 다.
 
@@ -88,12 +89,12 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 | API | 설명 |
 | ----- | ------ |
 | `reader.DeserializeInto<T>(target)` | `MessageBufferReader` 확장. 리더의 남은 바이트를 프레임으로 보고 `target` 을 **완전 덮어쓰기**로 채운다. 리더는 값 전달이라 호출자의 위치가 움직이지 않는다 |
-| `MessageSerializer.TryDeserializeInto<T>(ref reader, target, out string? error)` | 비예외 변형. 거부 시 `false` + 사람이 읽는 사유, 성공 시에만 `reader` 를 진행시킨다 |
+| `MessageSerializer.TryDeserializeInto<T>(ref reader, target, out string? error)` | 비예외 변형. **프레임 거부**는 `false` + 사람이 읽는 사유이고 성공 시에만 `reader` 를 진행시킨다. **구성 오류**는 `false` 가 아니라 예외다 — `target` 이 null 이면 `ArgumentNullException`, populate 델리게이트가 없는 타입이면 `InvalidOperationException` |
 | `MessageSerializer.RegisterPopulate<T>(TypedPopulateRefAction<T>)` | `__PopulatePayload_` 계층에 대응하는 populate 델리게이트 등록(`TypedPopulateRefAction<T>(ref MessageBufferReader, T)`). 생성기가 모듈 이니셜라이저에서 자동 호출하고, 손수 구현 타입은 직접 호출한다. **같은 타입에 다른 델리게이트를 두 번 등록하면 `InvalidOperationException`**(같은 델리게이트 재등록은 멱등) |
 
 의미론 (테스트로 고정):
 
-- **완전 덮어쓰기** — 와이어가 `null` 로 표시한 참조형 멤버는 `null` 이 된다. 이전 값은 어떤 형태로도 남지 않는다.
+- **완전 덮어쓰기** — 와이어가 `null` 로 표시한 참조형 멤버는 `null` 이 된다. 와이어에 실린 멤버는 이전 값이 어떤 형태로도 남지 않는다. 반대로 **와이어에 없는 멤버는 이전 값이 그대로 유지된다** — `[MessageIgnore]` 멤버와 와이어에 실리지 않는 프로퍼티는 재사용 경로가 건드리지 않는다.
 - **컬렉션** — 이미 `List<T>` 인스턴스를 들고 있으면 그 인스턴스를 `Clear()` 후 다시 채운다(인스턴스 동일성 유지, 재할당 없음). 배열은 교체한다(리사이즈 불가). 다른 `IList<T>` 구현을 들고 있으면 `List<T>` 를 새로 만든다.
 - **중첩 객체는 항상 새 인스턴스** — 와이어에 객체 정체성이 없어 재사용이 불가능하다. 재사용 이득은 루트(와 컬렉션)에 한정된다.
 - **가드는 한 벌만** — 헤더 검증(타입 불일치·제네릭 ClassId)은 생성 코드의 `__ReadPayloadHeader_*` 한 곳에 있고 `Deserialize` 와 재사용 경로가 **같은 메서드**를 호출한다. NonId 잔여 바이트 검사(KI-5)도 타입 진입점과 같은 규칙·같은 예외 문구를 쓴다.
@@ -109,8 +110,8 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 | ----- | ------ | ------ |
 | `FrameHeader` (`readonly record struct`) | — | `uint? MessageId`, `uint ClassId`, `MessageKind Kind`, `MessageCategory Category`, `int PayloadOffset`, `int PayloadLength`. `PayloadOffset` 이 프레임 종류를 말해준다: `1`=NonId(`MessageId` null, `ClassId` 0), `4`=ID 메시지, `7`=제네릭(`ClassId` 유효) |
 | `MessageFrame.TryPeek(ReadOnlySpan<byte>, out FrameHeader, out string? error)` | `bool` | 헤더 해독. 빈 프레임·정의되지 않은 flag 니블·헤더 바이트 부족이면 `false` + 사유 |
-| `MessageFrame.TryValidate(ReadOnlySpan<byte>, out string? error)` | `bool` | 프레임 **구조** 검증(헤더 존재·정의된 종류·종류별 헤더 바이트 완비·payload 길이 정합). 대상 타입이 필요 없는 규칙만 담는다 |
-| `MessageFrame.FormatDump(ReadOnlySpan<byte>)` | `string` | 헤더 요약 + `MessageCatalog` 로 해석한 타입 이름(미등록이면 숫자만) + payload hex 32바이트 미리보기 |
+| `MessageFrame.TryValidate(ReadOnlySpan<byte>, out string? error)` | `bool` | 프레임 **구조** 검증 — `TryPeek` 과 같은 헤더 규칙(헤더 존재·정의된 종류·종류별 헤더 바이트 완비)을 헤더 출력 없이 적용한다. payload 길이는 별도 불변식이 아니다 — 프레임이 담은 만큼이 길이이고, payload 규칙은 대상 타입이 있어야 판정한다 |
+| `MessageFrame.FormatDump(ReadOnlySpan<byte>)` | `string` | 헤더 요약 + `MessageCatalog` 로 해석한 타입 이름(등록됐지만 선언 계약이 아니면 `(not a declared contract)`, 미등록이면 숫자만) + payload hex 32바이트 미리보기 |
 | `MessageWireFormat.TryReadKind/TryReadCategory/TryReadMessageId/TryReadClassId` | `bool` | 헤더 바이트만으로 종류·카테고리·MessageId·구성 ClassId 를 읽는 역함수. 모두 무예외 |
 | `MessageWireFormat.TryReadHeader(...)` | `bool` | 위 넷 + `headerSize`·`isGeneric`·실패 사유를 한 번에. `MessageFrame` 과 디스패치 라우팅이 **같은 해독기**를 쓴다 |
 
@@ -122,7 +123,8 @@ hex 2A 00 00 00
 ```
 
 - 카테고리는 숫자로 찍는다 — `MessageCategory` 에 `CategoryMask`(0x0F) 별칭이 있어 `ToString()` 이 값에 따라 `Category15` 대신 `CategoryMask` 를 낼 수 있다.
-- 미등록 MessageId 는 `(unregistered)`, NonId 는 `messageId none (NonId frame)`, 제네릭은 `| classId <n>` 세그먼트가 붙는다.
+- 미등록 MessageId 는 `(unregistered)`, 등록됐지만 선언된 계약이 아닌 MessageId(손수 `RegisterType` 타입·제네릭 구성)는 타입 이름 뒤에 `(not a declared contract)` 가 붙는다. NonId 는 `messageId none (NonId frame)`, 제네릭은 `| classId <n>` 세그먼트가 붙는다.
+- **hex 미리보기는 payload 원문이다** — 덤프를 외부 로그·이슈·티켓에 붙이기 전에 민감 값이 찍히는지 확인하라.
 - payload 가 32바이트를 넘으면 미리보기 뒤에 `… (+N byte(s))` 가 붙고, payload 가 없으면 `hex (no payload)`.
 - 깨진 입력은 한 줄이다: `frame 0 byte(s) | unreadable: Frame is empty; a message frame needs at least a header byte.`
 

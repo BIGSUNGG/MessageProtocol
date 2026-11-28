@@ -156,7 +156,7 @@ Choose the **generic** path when the static type is known (fastest, no boxing); 
 | `MessageContract` (readonly record struct) | — | `MessageId`, `ClassId`, `Kind`, `Category`, `TypeName`, `LayoutFingerprint` |
 | `MessageCatalog.Snapshot()` | `IReadOnlyList<MessageContract>` | Every declared contract, ascending by `MessageId` |
 | `MessageCatalog.Contains(id)` / `GetTypeName(id)` | `bool` / `string?` | Is this id a declared contract / what type is it |
-| `MessageCatalog.Verify(expected)` | `IReadOnlyList<string>` | Human-readable differences vs. an expected snapshot — **never throws**; empty list = match |
+| `MessageCatalog.Verify(expected)` | `IReadOnlyList<string>` | Human-readable differences vs. an expected snapshot — **never throws**; empty list = match. `expected` is the authority for declared contracts: an id it lists twice is reported as an error line |
 
 **Layout fingerprint.** The generator emits `public const string LayoutFingerprint = "<16 hex>";` on every generated message type — SHA-256 (first 8 bytes) of a canonical string over the root type plus every reachable graph type, in declaration kind + wire member order. A member reorder, type change, or field add/remove changes it; a comment, extra method, renamed member, or field↔property swap does **not** (wire identical). Spec: `Document/05-Decisions/ADR-0010-Layout-Fingerprint.md`.
 
@@ -187,8 +187,8 @@ Diagnostics that never throw, even on random bytes:
 | Call | Use |
 | ---- | --- |
 | `MessageFrame.TryPeek(frame, out FrameHeader header, out string? error)` | What is this frame? `PayloadOffset` 1 = NonId (`MessageId` null), 4 = ID message, 7 = generic (`ClassId` set) |
-| `MessageFrame.TryValidate(frame, out string? error)` | Is this structurally a frame: header present, flag nibble a single defined kind, header bytes complete, payload length consistent |
-| `MessageFrame.FormatDump(frame)` | 2-line log dump: header summary + `MessageCatalog` type name (numeric id when unregistered) + 32-byte hex preview |
+| `MessageFrame.TryValidate(frame, out string? error)` | Is this structurally a frame: header present, flag nibble a single defined kind, header bytes complete for that kind. Payload length is not a separate rule — the frame is as long as it holds |
+| `MessageFrame.FormatDump(frame)` | 2-line log dump: header summary + type name from `MessageCatalog`, else from the registration table marked `(not a declared contract)` (hand-written `RegisterType` / closed generic construction), else the numeric id as `(unregistered)`; then a 32-byte hex preview of the raw payload |
 | `MessageWireFormat.TryReadKind/TryReadCategory/TryReadMessageId/TryReadClassId/TryReadHeader` | Raw header decode (`ReadOnlySpan<byte>` in, `bool` out) — shared with dispatch |
 
 - `TryValidate` is deliberately type-agnostic: a wrong-type frame (KI-5), NonId trailing bytes and payload rules (KI-36 reference tags, UTF-8, lengths) need the target type and stay in `Deserialize`.

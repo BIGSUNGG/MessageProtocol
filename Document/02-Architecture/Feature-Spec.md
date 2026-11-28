@@ -200,11 +200,11 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | `MessageContract` | `readonly record struct` — MessageId·ClassId·Kind·Category·TypeName·LayoutFingerprint |
 | `MessageCatalog.Snapshot()` | 선언된 계약 전체, `MessageId` 오름차순 고정. 단일 소스 = `MessageSerializer` 등록 테이블(두 번째 테이블 금지) |
 | 지문 방출 | 생성기가 타입별 `public const string LayoutFingerprint = "<16 hex>";` |
-| 지문 규격 | 정규 문자열(종류/멤버 순서/이름:타입:컬렉션형:제네릭인자 + 도달 그래프 섹션) → SHA-256 앞 8바이트. [ADR-0010](../05-Decisions/ADR-0010-Layout-Fingerprint.md) |
+| 지문 규격 | 정규 문자열(종류 키워드/멤버 순서/`타입표시:컬렉션형:제네릭인자` + 도달 그래프 섹션) → SHA-256 앞 8바이트. 멤버 **이름**은 와이어 값이 아니므로 정규 문자열에 들어가지 않는다. [ADR-0010](../05-Decisions/ADR-0010-Layout-Fingerprint.md) |
 | 드리프트 게이트 | `Test/MessageProtocol.Tests/Contracts/message-catalog.json` 골든과 `Snapshot()` 직렬화가 정확히 일치해야 통과, 불일치 메시지는 MessageId·필드를 명시 |
 | 스냅샷 갱신 | `scripts/update-contract-snapshot --update` (콘솔 프로젝트 `Test/MessageProtocol.ContractSnapshot`, `--assembly` 로 계약 어셈블리 로드). 테스트 어셈블리 출처: `Test/MessageProtocol.Tests` (NetStandardFixtures 포함) |
-| `Verify(expected)` | 차이 목록 반환, **예외 없음**. 런타임 핸드셰이크는 범위 밖 |
-| 카탈로그 범위 | 선언된 계약(= 지문 상수 보유 = 생성 `[Message]` 타입)만. 런타임 `RegisterType` 손수 타입·NonId 제외 |
+| `Verify(expected)` | 차이 목록 반환, **예외 없음**. `expected` 는 선언 계약의 권위다 — 여기 없는 등록은 차이, 같은 MessageId 가 두 번 있으면 그 자체가 오류 줄(조용한 last-wins 금지). 런타임 핸드셰이크는 범위 밖 |
+| 카탈로그 범위 | 선언된 계약(= 지문 상수 보유 = 생성 `[Message]` 타입)만. 런타임 `RegisterType` 손수 타입·닫힌 제네릭 구성·NonId 제외 |
 
 지문이 강제하는 것: 멤버 순서/타입 변경·필드 삭제/추가 → 지문 변화(골든 테스트 실패). 와이어 동일 리팩터링(주석·메서드 추가·멤버 이름 변경·필드↔프로퍼티) → 지문 불변. 이 동작 차이는 테스트가 고정한다.
 
@@ -213,15 +213,15 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | 항목 | 스펙 |
 | ----- | ---- |
 | 공개 API | `MessageBufferReader.DeserializeInto<T>(T target)` · `MessageSerializer.TryDeserializeInto<T>(ref reader, T target, out string? error)` · `MessageSerializer.RegisterPopulate<T>(TypedPopulateRefAction<T>)` — 모두 신규 |
-| 완전 덮어쓰기 | 와이어가 `null` 로 표시한 참조형 멤버는 `null`. 이전 페이로드의 값이 남으면 실패(테스트가 잔존 0 을 고정) |
+| 완전 덮어쓰기 | 와이어가 `null` 로 표시한 참조형 멤버는 `null`. 이전 페이로드의 값이 남으면 실패(테스트가 잔존 0 을 고정). 와이어에 없는 멤버(`[MessageIgnore]`·비와이어 프로퍼티)는 반대로 **이전 값 유지** — 재사용 경로가 건드리지 않는다 |
 | 컬렉션 | 기존 `List<T>` 인스턴스는 `Clear()` 후 재사용(인스턴스 동일성 유지·재할당 0), 배열·비(非)`List` 구현은 교체. 중첩 객체는 항상 새 인스턴스 |
 | 가드 재사용 | 헤더 검증(타입 불일치·제네릭 ClassId)은 생성 코드 `__ReadPayloadHeader_<suffix>` 한 곳에서 `Deserialize` 와 재사용 경로가 공유. NonId 잔여 바이트 규칙도 동일 규칙·동일 문구 — 별도 검증 구현 금지 |
 | 실패 계약 | 헤더 거부 → `target` 불변. 헤더 통과 후 실패 → 부분 반영(롤백 없음), 리더 위치는 진행되지 않음. `false` 후 재사용은 재작성 필요 |
-| 델리게이트 테이블 | `SerializerCache<T>.Populate`(volatile) + `SerializerCachePrefill<T>.Populate`. 생성 `[ModuleInitializer]` 가 `RegisterPopulate` 를 호출하고, `SerializerCache<T>` 정적 생성자의 리플렉션 대체 경로도 `Populate` 를 채운다(KI-11 복구 경로 포함) |
+| 델리게이트 테이블 | `SerializerCache<T>.Populate`(volatile) + `SerializerCachePrefill<T>.Populate`. 생성 `[ModuleInitializer]` 가 `RegisterPopulate` 를 호출한다. `SerializerCache<T>` 정적 생성자의 리플렉션 대체 경로는 Serialize·Deserialize·MessageId 만 채우고 **populate 는 채우지 않는다** — 손수 구현 타입은 `RegisterPopulate` 를 직접 호출해야 재사용할 수 있다 |
 | 성능 | 새 인스턴스 경로(`Deserialize<T>`)에 분기 1회(델리게이트 null 검사), 대상 할당 0 유지. 루트 재사용 시 신규 루트 인스턴스 할당 0(`GC.GetAllocatedBytesForCurrentThread` 로 측정) |
 | 범위 밖 | 값을 되돌리는 롤백(그래프 사본 필요), 닫힌 제네릭 구성(모듈 이니셜라이저 없음 → `InvalidOperationException`), 값 타입 루트, 런타임 핸드셰이크 |
 
-측정·검증: `Test/MessageProtocol.Tests/Reuse/DeserializeIntoTests.cs` 10건 — 덮어쓰기(중첩·컬렉션·문자열), List 인스턴스 재사용, 새 인스턴스 경로와 바이트 동일, 다른 타입 프레임 거부 후 target 불변, 잘린 프레임 거부(리더 미진행), NonId 잔여 바이트 가드, populate 미등록 타입 거부, 닫힌 제네릭 구성 거부, null target, 할당 0. 이빨 확인: `Clear()` 재사용 분기를 `new List<T>` 로 되돌리면 `Reuse_Clears_And_Refills_An_Existing_List_Instance` 와 `Reuse_Allocates_No_New_Root_Instance` 가 실패한다.
+측정·검증: `Test/MessageProtocol.Tests/Reuse/DeserializeIntoTests.cs` 14건 — 덮어쓰기(중첩·컬렉션·문자열), `[MessageIgnore]` 멤버 이전 값 유지, List 인스턴스 재사용, 새 인스턴스 경로와 바이트 동일, 다른 타입 프레임 거부 후 target 불변, 잘린 프레임 거부(리더 미진행), NonId 잔여 바이트 가드, populate 미등록 타입 거부, 닫힌 제네릭 구성 거부, null target, `TryDeserializeInto` 구성 오류 예외, `RegisterPopulate` 손수 타입 재사용·다른 델리게이트 중복 등록 예외, 할당 0. 이빨 확인: `Clear()` 재사용 분기를 `new List<T>` 로 되돌리면 `Reuse_Clears_And_Refills_An_Existing_List_Instance` 와 `Reuse_Allocates_No_New_Root_Instance` 가 실패한다.
 
 ## F13. 프레임 판독·비예외 검증·덤프 (라운드 2 · F05)
 
@@ -229,11 +229,11 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | ----- | ---- |
 | 역함수 | `MessageWireFormat.TryReadKind`·`TryReadCategory`·`TryReadMessageId`·`TryReadClassId`·`TryReadHeader` — 헤더 바이트만 사용, 전부 무예외 `bool`. 카테고리는 생성기 쪽에 enum 이 없어 raw 니블(`byte`)로 돌려준다 |
 | `MessageFrame.TryPeek` | `FrameHeader(uint? MessageId, uint ClassId, MessageKind Kind, MessageCategory Category, int PayloadOffset, int PayloadLength)`. `PayloadOffset` 1=NonId·4=ID·7=제네릭. 실패 시 `false` + 사유, 예외 없음 |
-| `MessageFrame.TryValidate` | **대상 타입이 필요 없는 규칙만**: 헤더 존재·flag 니블이 단일 정의 종류·종류별 헤더 바이트 완비·payload 길이 정합. 타입 대조(KI-5)와 payload 규칙(KI-36)은 대상 타입이 있어야 판정되므로 `Deserialize` 계열에 남는다 — 그 디코딩 부품은 `MessageWireFormat` 한 곳에서 공유한다(디스패치 라우팅도 같은 해독기 사용) |
-| `MessageFrame.FormatDump` | 2줄 고정: 헤더 요약(종류·카테고리 숫자·MessageId+타입 이름 또는 `(unregistered)`/`none (NonId frame)`·제네릭 classId·payload 위치/길이) + hex 32바이트 미리보기(`… (+N byte(s))`, payload 없으면 `hex (no payload)`). 깨진 입력은 `frame N byte(s) \| unreadable: <사유>` 한 줄 |
+| `MessageFrame.TryValidate` | **대상 타입이 필요 없는 규칙만**: 헤더 존재·flag 니블이 단일 정의 종류·종류별 헤더 바이트 완비 — `TryPeek` 과 같은 헤더 규칙을 헤더 출력 없이 적용한 것이다. payload 길이는 별도 불변식이 아니다(프레임이 담은 만큼이 길이). 타입 대조(KI-5)와 payload 규칙(KI-36)은 대상 타입이 있어야 판정되므로 `Deserialize` 계열에 남는다 — 그 디코딩 부품은 `MessageWireFormat` 한 곳에서 공유한다(디스패치 라우팅도 같은 해독기 사용) |
+| `MessageFrame.FormatDump` | 2줄 고정: 헤더 요약(종류·카테고리 숫자·MessageId+타입 이름 — 선언 계약이 아니면 `(not a declared contract)`, 미등록이면 `(unregistered)`, NonId 는 `none (NonId frame)`·제네릭 classId·payload 위치/길이) + hex 32바이트 미리보기(`… (+N byte(s))`, payload 없으면 `hex (no payload)`). hex 는 payload 원문이므로 외부 공유 전에 민감 값 노출을 검토한다. 깨진 입력은 `frame N byte(s) \| unreadable: <사유>` 한 줄 |
 | 무예외 계약 | 깨진 입력 100케이스 무작위 루프 + 실제 프레임의 모든 잘림 길이에서 예외 0 (테스트로 고정) |
 
-검증: `Test/MessageProtocol.Tests/Frames/MessageFrameTests.cs` 10건/15케이스 — 정상(Standalone·NonId·제네릭)·카테고리 니블·실패 5형태(빈/짧은/제네릭 잘림/flag 니블 오류 2종)·잘림 루프·덤프 골든 3종·깨진 입력 100케이스. 이빨 확인: `TryPeek` 이 해독한 `headerSize` 를 무시하도록 되돌리면 6건이 실패한다.
+검증: `Test/MessageProtocol.Tests/Frames/MessageFrameTests.cs` 12건 — 정상(Standalone·NonId·제네릭)·카테고리 니블·실패 5형태(빈/짧은/제네릭 잘림/flag 니블 오류 2종)·잘림 루프·헤더만 있는 ID 프레임 허용·덤프 골든 3종·디스패치 전용 등록 표기·깨진 입력 100케이스. 이빨 확인: `TryPeek` 이 해독한 `headerSize` 를 무시하도록 되돌리면 6건이 실패한다. `TryValidate` 에 payload 길이 불변식을 다시 넣으면 `Validate_Accepts_A_Header_Only_Id_Frame_Because_Payload_Rules_Need_A_Type` 가 실패한다.
 
 ## 관련
 

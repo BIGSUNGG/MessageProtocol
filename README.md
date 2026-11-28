@@ -257,12 +257,12 @@ public readonly record struct MessageContract(
 IReadOnlyList<MessageContract> contracts = MessageCatalog.Snapshot(); // ascending MessageId
 bool known = MessageCatalog.Contains(0x20000068u);
 string? type = MessageCatalog.GetTypeName(0x20000068u);
-IReadOnlyList<string> differences = MessageCatalog.Verify(expected); // never throws; empty = match
+IReadOnlyList<string> differences = MessageCatalog.Verify(expected); // never throws; empty = match. `expected` is the authority: duplicate ids there are error lines
 ```
 
 Every generated message type carries a `public const string LayoutFingerprint` — a 64-bit digest of its wire layout (member order, types, collection shapes, declaration kind, plus every reachable nested type). Reordering members, changing a type, or adding/removing a field changes the fingerprint; renaming a member, adding a method or comment, or switching a field to a property does not, because none of those change a single wire byte.
 
-A layout change on an unchanged `MessageId` is silent corruption for the peer, so verify it deliberately: check the fingerprint snapshot into source control, diff it in review, and compare it at startup (server and Unity client) with `Verify`. Regenerating this repository's snapshot is `scripts/update-contract-snapshot --update` (`scripts\update-contract-snapshot.cmd` on Windows). Only generated `[Message]` types are contracts — runtime `RegisterType` registrations and `NonId` messages (no wire MessageId) are not listed.
+A layout change on an unchanged `MessageId` is silent corruption for the peer, so verify it deliberately: check the fingerprint snapshot into source control, diff it in review, and compare it at startup (server and Unity client) with `Verify`. Regenerating this repository's snapshot is `scripts/update-contract-snapshot --update` (`scripts\update-contract-snapshot.cmd` on Windows). Only generated `[Message]` types are contracts — runtime `RegisterType` registrations, closed generic constructions and `NonId` messages (no wire MessageId) are not listed. The catalog's own summary says the same: a declared contract is the type that carries the generated `LayoutFingerprint`.
 
 ### Reusing an instance on receive (`DeserializeInto`)
 
@@ -301,7 +301,7 @@ bool structurallySound = MessageFrame.TryValidate(frame, out string? validateErr
 string dump = MessageFrame.FormatDump(frame);   // 2 lines: header summary + 32-byte hex preview
 ```
 
-None of these throw, including on random bytes. `TryValidate` only checks what needs no target type: header present, flag nibble a single defined kind, header bytes complete for that kind, payload length consistent. Type mismatch (KI-5) and payload rules (KI-36) need the target type and stay in `Deserialize`. The header decode itself lives in `MessageWireFormat.TryReadHeader` and is shared with dispatch, so a dump and a routing decision always read the same bytes the same way.
+None of these throw, including on random bytes. `TryValidate` only checks what needs no target type: header present, flag nibble a single defined kind, header bytes complete for that kind. Payload length is not a separate rule — the frame is as long as it holds, and the rules that constrain it belong to the target type. Type mismatch (KI-5) and payload rules (KI-36) need the target type and stay in `Deserialize`. The header decode itself lives in `MessageWireFormat.TryReadHeader` and is shared with dispatch, so a dump and a routing decision always read the same bytes the same way. `FormatDump` names the type through `MessageCatalog`, falls back to the registration table marked `(not a declared contract)` for a hand-written `RegisterType` or a closed generic construction, and prints the hex preview straight from the payload — treat that preview as raw data before pasting a dump into a ticket.
 
 ## Cautions
 
