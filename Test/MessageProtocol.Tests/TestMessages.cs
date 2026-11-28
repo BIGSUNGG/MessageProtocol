@@ -52,6 +52,27 @@ public partial class NoIdMessage
     public string? Note { get; set; }
 }
 
+// NonId frame-boundary fixtures (audit MP-SEC-001): every NonId frame starts with 0x10 and carries no type identity,
+// so only the declared payload length separates these types on the wire.
+[Message(MessageKind.NonId)]
+public partial class NonIdNarrowMessage
+{
+    public int Value { get; set; }
+}
+
+[Message(MessageKind.NonId)]
+public partial class NonIdWideMessage
+{
+    public int First { get; set; }
+    public int Second { get; set; }
+}
+
+[Message(MessageKind.NonId)]
+public partial class NonIdWideAliasMessage
+{
+    public long Packed { get; set; }
+}
+
 [Message(MessageKind.Standalone, 103)]
 public partial record SettingsRecord
 {

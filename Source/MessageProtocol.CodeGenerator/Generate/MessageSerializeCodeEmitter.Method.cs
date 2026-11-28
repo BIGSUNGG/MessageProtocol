@@ -189,7 +189,21 @@ namespace MessageProtocol.CodeGenerator.Generate
                 // a server's exception classifier would mistake a caller bug for a bad peer frame.
                 sb.AppendLine($@"{indent}    if (data.Length == 0) throw new ArgumentException(""Message data is empty."", nameof(data));");
                 sb.AppendLine($@"{indent}    var __reader = new MessageBufferReader(data);");
-                sb.AppendLine($@"{indent}    return Deserialize(ref __reader);");
+                if (typeMeta.IsNonIdMessage)
+                {
+                    // A NonId frame carries no type identity (audit MP-SEC-001): with a shorter-typed payload the remaining bytes
+                    // were silently dropped and the frame reinterpreted. The array IS the frame, so any remainder is a mismatch.
+                    sb.AppendLine($@"{indent}    var __result = Deserialize(ref __reader);");
+                    sb.AppendLine($@"{indent}    if (__reader.Position != data.Length)");
+                    sb.AppendLine($@"{indent}    {{");
+                    sb.AppendLine($@"{indent}        throw new System.IO.InvalidDataException($""NonId frame consumed {{__reader.Position}} of {{data.Length}} bytes; {{data.Length - __reader.Position}} trailing byte(s) remain but {typeName} does not use them. A NonId message has no type identity on the wire, so trailing bytes mean the frame was written by a different NonId type or is corrupt. Only frames of exactly the declared length are unambiguous (Known-Issues KI-5)."");");
+                    sb.AppendLine($@"{indent}    }}");
+                    sb.AppendLine($@"{indent}    return __result;");
+                }
+                else
+                {
+                    sb.AppendLine($@"{indent}    return Deserialize(ref __reader);");
+                }
                 sb.AppendLine($@"{indent}}}");
 
                 return sb.ToString();

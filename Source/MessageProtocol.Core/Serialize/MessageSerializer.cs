@@ -40,7 +40,7 @@ namespace MessageProtocol.Serialize
             if (deserialize is null) throw new ArgumentNullException(nameof(deserialize));
 
             serializeBytes ??= CreateSerializeBytesWrapper(serialize);
-            deserializeBytes ??= CreateDeserializeBytesWrapper(deserialize);
+            deserializeBytes ??= CreateDeserializeBytesWrapper(deserialize, requireExactFrame: false);
 
             // Claim-first (KI-38): atomically claim the type **before** the prefill. With the old verify→prefill→claim order,
             // concurrent registrations of the same type with different delegates both passed validation, each prefill overwrote
@@ -108,7 +108,9 @@ namespace MessageProtocol.Serialize
             serializeBytes ??= CreateSerializeBytesWrapper(serialize);
             if (deserialize != null)
             {
-                deserializeBytes ??= CreateDeserializeBytesWrapper(deserialize);
+                // A NonId frame carries no type identity, so the array length is the only frame boundary this entry has
+                // (audit MP-SEC-001): trailing bytes mean another NonId type wrote them.
+                deserializeBytes ??= CreateDeserializeBytesWrapper(deserialize, requireExactFrame: true);
             }
 
             // As in the HasId path, validation runs before the prefill — prevents cache pollution when a duplicate registration is rejected (KI-11 residue).
@@ -305,12 +307,18 @@ namespace MessageProtocol.Serialize
             };
         }
 
-        static Func<byte[], T> CreateDeserializeBytesWrapper<T>(TypedDeserializeRefFunc<T> deserialize)
+        static Func<byte[], T> CreateDeserializeBytesWrapper<T>(TypedDeserializeRefFunc<T> deserialize, bool requireExactFrame)
         {
             return data =>
             {
                 var reader = new MessageBufferReader(data);
-                return deserialize(ref reader);
+                T result = deserialize(ref reader);
+                if (requireExactFrame && reader.Position != data.Length)
+                {
+                    ThrowNonIdTrailingBytes<T>(reader.Position, data.Length);
+                }
+
+                return result;
             };
         }
 

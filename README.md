@@ -214,6 +214,7 @@ The generated text is deterministic. The generator also validates your protocol 
 | `MSGPROT014` | Duplicate composed wire MessageId across two message types |
 | `MSGPROT016` | full-name hash collision — rename one type or assign an explicit id (`[Message(id: …)]`) |
 | `MSGPROT017` | child message hash resolved to `0` (reserved) — rename or assign an explicit id |
+| `MSGPROT021` | Collection element type has no serialized members (zero wire bytes), so the length guard cannot work and every frame of that type would be rejected as truncated | Give the element type a serialized member, or drop the collection |
 | `MSGPROT018` | `[Message]` arguments do not match the kind (`NonId` with `id`/`category`, or an undefined `MessageKind` value) |
 
 ### Runtime `MessageSerializer`
@@ -272,7 +273,7 @@ MessageSerializer.RegisterAssembly(typeof(SomeProtocolMessage).Assembly);
 
 It is idempotent (a module initializer runs at most once) and safe after the lazy trigger already fired. Alternatively touch any static member of a protocol type once. If the same `KeyNotFoundException` persists after that, the id genuinely is not registered — compare the flags/category/value decomposition in the message against the sender.
 
-**`NonIdMessage` types cannot be routed by object deserialization.** `MessageSerializer.Deserialize(bytes)` (object dispatch) works for ID-carrying messages only; `NonId` frames are rejected with `InvalidDataException`. Use `Deserialize<T>` for those.
+**`NonIdMessage` types cannot be routed by object deserialization.** `MessageSerializer.Deserialize(bytes)` (object dispatch) works for ID-carrying messages only; `NonId` frames are rejected with `InvalidDataException`. Use `Deserialize<T>` for those — and note that a `NonId` frame has no type identity on the wire, so the whole-frame `Deserialize<T>` entries require it to be consumed exactly: trailing bytes throw `InvalidDataException` instead of being dropped (`NonIdFrameBoundaryTests`). Two `NonId` types with the same payload length stay indistinguishable by design.
 
 **Unity / netstandard2.1 profile.** On runtimes without `CollectionsMarshal` the generator emits a fallback (slower, allocation-equivalent) code path. This profile is validated by the `Test/MessageProtocol.NetStandardFixtures` project, which builds an assembly from that profile and executes round-trips against it.
 

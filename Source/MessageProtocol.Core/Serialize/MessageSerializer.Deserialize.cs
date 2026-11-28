@@ -40,7 +40,16 @@ namespace MessageProtocol.Serialize
             var deserialize = SerializerCache<T>.Deserialize;
             if (deserialize is null) ThrowMissingDeserialize<T>();
             var reader = new MessageBufferReader(data);
-            return deserialize!(ref reader);
+            T result = deserialize!(ref reader);
+            // A NonId frame has no in-band type identity, so a type with a shorter payload is indistinguishable from a
+            // corrupt/other-type frame unless the whole frame is consumed (audit MP-SEC-001). Id frames keep the
+            // trailing-byte allowance for transport framing padding.
+            if (!SerializerCache<T>.HasId && reader.Position != data.Length)
+            {
+                ThrowNonIdTrailingBytes<T>(reader.Position, data.Length);
+            }
+
+            return result;
         }
 
         /// <summary>
@@ -58,7 +67,12 @@ namespace MessageProtocol.Serialize
             var result = deserialize!(ref reader);
             if (reader.Position != data.Length)
             {
-                ThrowTrailingBytes(reader.Position, data.Length);
+                if (SerializerCache<T>.HasId)
+                {
+                    ThrowTrailingBytes(reader.Position, data.Length);
+                }
+
+                ThrowNonIdTrailingBytes<T>(reader.Position, data.Length);
             }
             return result;
         }
@@ -211,6 +225,16 @@ namespace MessageProtocol.Serialize
                 $"Deserialization consumed {consumed} of {total} bytes; {total - consumed} trailing byte(s) remain. " +
                 $"The frame was written with a different member layout than this type (schema drift) or contains extra data. " +
                 $"Per ADR-0006, published message layouts are frozen — introduce a new MessageId type for layout changes.");
+        }
+
+        /// <summary>NonId frame overrun — a NonId frame has no type identity, so the declared length is the only boundary contract.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ThrowNonIdTrailingBytes<T>(int consumed, int total)
+        {
+            throw new System.IO.InvalidDataException(
+                $"NonId frame consumed {consumed} of {total} bytes; {total - consumed} trailing byte(s) remain but '{typeof(T).FullName}' does not use them. " +
+                $"A NonId message has no type identity on the wire, so trailing bytes mean the frame was written by a different NonId type or is corrupt. " +
+                $"Only frames of exactly the declared length are unambiguous (Known-Issues KI-5).");
         }
 
         /// <summary>Nested object dispatch: routes to the type registered under the header at the current reader position. Generic headers route by (MessageId, ClassId).</summary>

@@ -110,6 +110,8 @@ KI-13 가드가 5 변형 전부 적용됐다고 기록됐으나, `CollectionsMar
 
 조치 방향: 교체 대신 거부 → 완료. 송신 측 예외는 자연스러운 `EncoderFallbackException`(프로그래밍 오류), 수신 측은 `InvalidDataException`(와이어 내용 불법)으로 보고.
 
+**정정 (2026-11-28, audit MP-SEC-001).** 위 "검증은 모든 합법 경로에 안전(NonId 1바이트 경로 포함)" 단정은 범위를 넘었다 — 헤더 비교는 NonId 프레임에서 *우회되지 않는다*는 것만 보장하고 **타입 동일성**은 보장하지 못한다. 모든 NonId 타입의 와이어 id 가 `0x10000000` 이라, 8바이트 페이로드(`int` 2개) NonId 프레임을 4바이트 NonId 타입으로 읽으면 남은 4바이트가 조용히 버려지고 값이 재해석됐다(재현: `MessageSerializer.Deserialize<NonIdNarrowMessage>(wide)` 가 수정 전 수락, `First`/`Second` 가 첫 4바이트로 재조립). 수정: 프레임 경계를 아는 세 진입로(생성 `Deserialize(byte[])` · `MessageSerializer.Deserialize<T>(byte[]|Span|Memory)` · `DeserializeExact<T>`)가 NonId 프레임을 끝까지 소비하지 못하면 `InvalidDataException` 을 던진다(`Deserialize<T>(ref MessageBufferReader)` 는 호출자가 경계를 소유하므로 관대함 유지, Id 프레임의 trailing 허용도 불변). 남은 한계: **같은 길이**의 NonId 두 타입은 여전히 구분 불가 — 해결하려면 와이어에 바이트를 추가해야 하므로(파괴적, 범위 밖) 계약으로 고정했다. 회귀 테스트 4개(`NonIdFrameBoundaryTests`), 이빨 확인: 세 진입로 수정을 되돌리면 `whole_frame_entries_reject_a_longer_nonid_payload` 가 실패한다.
+
 ### KI-6. `ReadString` 음수 길이 접두사 → 손상 데이터가 null 로 조용히 통과 (해결)
 
 **상태: 해결 (2026-09-05).** `ReadString` 이 `-1` 만 null 로 복호하고, 나머지 음수(`-2`…`int.MinValue`)는 `InvalidDataException` 으로 거부 — KI-15·KI-20 와이어 무결성 엄격 기조와 동일(경계 위반 `EndOfStreamException` 과 와이어 내용 불법을 구분). 회귀 테스트 4개(`-2`·`-3`·`int.MinValue` 거부 + `-1` null 복호 유지). 테스트 93→97.
