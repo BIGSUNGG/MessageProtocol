@@ -42,9 +42,10 @@ namespace MessageProtocol.Serialize
             var reader = new MessageBufferReader(data);
             T result = deserialize!(ref reader);
             // A NonId frame has no in-band type identity, so a type with a shorter payload is indistinguishable from a
-            // corrupt/other-type frame unless the whole frame is consumed (audit MP-SEC-001). Id frames keep the
-            // trailing-byte allowance for transport framing padding.
-            if (!SerializerCache<T>.HasId && reader.Position != data.Length)
+            // corrupt/other-type frame unless the whole frame is consumed (audit MP-SEC-001). The frame header decides —
+            // not the cache's HasId, which is only "the type exposes a static MessageId" and stays true for hand-written
+            // NonId types. Id frames keep the trailing-byte allowance for transport framing padding.
+            if (!MessageWireFormat.HasEmbeddedMessageId(data[0]) && reader.Position != data.Length)
             {
                 ThrowNonIdTrailingBytes<T>(reader.Position, data.Length);
             }
@@ -56,7 +57,8 @@ namespace MessageProtocol.Serialize
         /// Generic path (full-consumption check): succeeds only when the whole frame is consumed exactly. Any remaining bytes
         /// throw <see cref="System.IO.InvalidDataException"/> — a frame written by a peer with a different member layout for this type
         /// (schema drift — a violation of the ADR-0006 layout freeze, e.g. a removed field) fails loudly instead of silently losing data.
-        /// The basic <see cref="Deserialize{T}(ReadOnlySpan{byte})"/> allows trailing bytes.
+        /// The basic <see cref="Deserialize{T}(ReadOnlySpan{byte})"/> allows trailing bytes for Id frames only — a NonId
+        /// frame's declared length is its only boundary contract.
         /// </summary>
         public static T DeserializeExact<T>(ReadOnlySpan<byte> data) where T : IMessageSerializable<T>
         {
@@ -67,7 +69,7 @@ namespace MessageProtocol.Serialize
             var result = deserialize!(ref reader);
             if (reader.Position != data.Length)
             {
-                if (SerializerCache<T>.HasId)
+                if (MessageWireFormat.HasEmbeddedMessageId(data[0]))
                 {
                     ThrowTrailingBytes(reader.Position, data.Length);
                 }

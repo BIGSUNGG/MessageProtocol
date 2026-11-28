@@ -21,9 +21,10 @@ public class NonIdFrameBoundaryTests
     {
         byte[] wide = WideFrame();
 
-        // Three whole-frame entries exist for a type-directed read; all three must classify the mismatch as illegal content.
+        // Four whole-frame entries exist for a type-directed read; all four must classify the mismatch as illegal content.
         Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<NonIdNarrowMessage>(wide));
         Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<NonIdNarrowMessage>(new ReadOnlySpan<byte>(wide)));
+        Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<NonIdNarrowMessage>(new ReadOnlyMemory<byte>(wide)));
         Assert.Throws<InvalidDataException>(() => NonIdNarrowMessage.Deserialize(wide));
     }
 
@@ -41,6 +42,10 @@ public class NonIdFrameBoundaryTests
         var noId = MessageSerializer.Deserialize<NoIdMessage>(MessageSerializer.Serialize(new NoIdMessage { Flag = 7, Note = "nonid" }));
         Assert.Equal(7, noId.Flag);
         Assert.Equal("nonid", noId.Note);
+
+        // The Span and Memory entries share one boundary check; both must keep accepting exact frames.
+        var narrowViaMemory = MessageSerializer.Deserialize<NonIdNarrowMessage>(new ReadOnlyMemory<byte>(MessageSerializer.Serialize(new NonIdNarrowMessage { Value = 43 })));
+        Assert.Equal(43, narrowViaMemory.Value);
     }
 
     [Fact]
@@ -68,5 +73,59 @@ public class NonIdFrameBoundaryTests
 
         Assert.Equal(5, MessageSerializer.Deserialize<FlatMessage>(padded).Value);
         Assert.Equal(5, MessageSerializer.Deserialize<FlatMessage>(new ReadOnlySpan<byte>(padded)).Value);
+    }
+
+    [Fact]
+    public void hand_written_nonid_type_with_message_id_keeps_the_whole_frame_guard()
+    {
+        // Review note 1 (MP-SEC-001 residue): the guard must read the frame header, not the cache flag. A hand-written NonId
+        // type that mirrors the generated shape (public static uint MessageId) makes the reflection cache report HasId=true,
+        // so a cache-flag-conditioned guard silently turns off and this 8-byte frame is read as the 5-byte type.
+        MessageSerializer.RegisterNonIdMessage<ManualNonIdMessage>();
+
+        byte[] frame = { 0x10, 0x2A, 0x00, 0x00, 0x00, 0xDE, 0xAD, 0xBE };
+
+        Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<ManualNonIdMessage>(new ReadOnlySpan<byte>(frame)));
+        Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<ManualNonIdMessage>(new ReadOnlyMemory<byte>(frame)));
+
+        // DeserializeExact must report the NonId trailing-byte cause, not the Id-frame schema-drift text (review note 3).
+        var exact = Assert.Throws<InvalidDataException>(() => MessageSerializer.DeserializeExact<ManualNonIdMessage>(frame));
+        Assert.Contains("NonId frame", exact.Message);
+        Assert.DoesNotContain("schema drift", exact.Message);
+
+        // Reverse guard: the type's own frame still round-trips through the same entries.
+        byte[] own = { 0x10, 0x2A, 0x00, 0x00, 0x00 };
+        Assert.Equal(42, MessageSerializer.Deserialize<ManualNonIdMessage>(new ReadOnlySpan<byte>(own)).Value);
+        Assert.Equal(42, MessageSerializer.DeserializeExact<ManualNonIdMessage>(own).Value);
+    }
+}
+
+/// <summary>
+/// Hand-written NonId type in the shape the generator emits for every kind (including NonId): a static
+/// <c>MessageId</c> exposing 0x10000000. Registration paths see it as NonId, while the reflection cache sees an id.
+/// </summary>
+public sealed class ManualNonIdMessage : IMessageSerializable<ManualNonIdMessage>
+{
+    const byte NonIdHeader = 0x10;
+
+    public int Value { get; set; }
+
+    public static uint MessageId => 0x10000000u;
+
+    public static void Serialize(ManualNonIdMessage message, ref MessageBufferWriter writer)
+    {
+        writer.WriteByte(NonIdHeader);
+        writer.WriteInt32(message.Value);
+    }
+
+    public static ManualNonIdMessage Deserialize(ref MessageBufferReader reader)
+    {
+        byte header = reader.ReadByte();
+        if (header != NonIdHeader)
+        {
+            throw new InvalidDataException($"Wire header {header:X2} does not match ManualNonIdMessage (expected 0x10).");
+        }
+
+        return new ManualNonIdMessage { Value = reader.ReadInt32() };
     }
 }
