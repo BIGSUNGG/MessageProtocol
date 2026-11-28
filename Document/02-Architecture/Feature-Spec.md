@@ -27,7 +27,7 @@ updated: 2026-11-10
 
 헤더 규칙은 직렬화 런타임과 코드 생성기가 공유하는 단일 소스(Legacy: `Source/Shared` Link Compile)에서 온다. 생성 `Deserialize(ref reader)` 는 헤더를 건너뛰지 않고 타입의 MessageId 와 비교해 불일치 프레임(다른 타입의 바이트·위조 NonId 헤더·변조 id)을 진입에서 `InvalidDataException` 으로 거부한다(Known-Issues KI-5) — 합법 프레임의 와이어 바이트는 불변. 수동 구현도 같은 비교를 권장한다.
 
-`NonId` 타입은 와이어에 타입 정체성이 없다(모든 NonId 프레임 헤더 `0x10`, id 0). 그래서 **프레임 길이가 유일한 계약**이다 — 프레임 경계를 아는 진입로(생성 `Deserialize(byte[])`, `MessageSerializer.Deserialize<T>(byte[]|Span|Memory)`, `DeserializeExact<T>`)는 이 타입이 프레임을 끝까지 소비하지 못하면 `InvalidDataException` 으로 거부한다(감사 MP-SEC-001). 같은 길이의 NonId 두 타입은 원리적으로 구분 불가이며(KI-5), 와이어에 바이트를 추가하지 않는 한 검출할 수 없다. `Deserialize<T>(ref MessageBufferReader)` 는 호출자가 경계를 소유하므로 잔여 바이트를 검사하지 않는다.
+`NonId` 타입은 와이어에 타입 정체성이 없다(모든 NonId 프레임 헤더 `0x10`, id `0x10000000` — 하위 24비트 값 0 으로 NonId 플래그 비트만 설정된 값). 그래서 **프레임 길이가 유일한 계약**이다 — 프레임 경계를 아는 진입로(생성 `Deserialize(byte[])`, `MessageSerializer.Deserialize<T>(byte[]|Span|Memory)`, `DeserializeExact<T>`)는 이 타입이 프레임을 끝까지 소비하지 못하면 `InvalidDataException` 으로 거부한다(감사 MP-SEC-001). 같은 길이의 NonId 두 타입은 원리적으로 구분 불가이며(KI-5), 와이어에 바이트를 추가하지 않는 한 검출할 수 없다. `Deserialize<T>(ref MessageBufferReader)` 는 호출자가 경계를 소유하므로 잔여 바이트를 검사하지 않는다.
 
 ## F2. 메시지 종류·카테고리
 
