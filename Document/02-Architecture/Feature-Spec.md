@@ -223,6 +223,18 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 
 측정·검증: `Test/MessageProtocol.Tests/Reuse/DeserializeIntoTests.cs` 10건 — 덮어쓰기(중첩·컬렉션·문자열), List 인스턴스 재사용, 새 인스턴스 경로와 바이트 동일, 다른 타입 프레임 거부 후 target 불변, 잘린 프레임 거부(리더 미진행), NonId 잔여 바이트 가드, populate 미등록 타입 거부, 닫힌 제네릭 구성 거부, null target, 할당 0. 이빨 확인: `Clear()` 재사용 분기를 `new List<T>` 로 되돌리면 `Reuse_Clears_And_Refills_An_Existing_List_Instance` 와 `Reuse_Allocates_No_New_Root_Instance` 가 실패한다.
 
+## F13. 프레임 판독·비예외 검증·덤프 (라운드 2 · F05)
+
+| 항목 | 스펙 |
+| ----- | ---- |
+| 역함수 | `MessageWireFormat.TryReadKind`·`TryReadCategory`·`TryReadMessageId`·`TryReadClassId`·`TryReadHeader` — 헤더 바이트만 사용, 전부 무예외 `bool`. 카테고리는 생성기 쪽에 enum 이 없어 raw 니블(`byte`)로 돌려준다 |
+| `MessageFrame.TryPeek` | `FrameHeader(uint? MessageId, uint ClassId, MessageKind Kind, MessageCategory Category, int PayloadOffset, int PayloadLength)`. `PayloadOffset` 1=NonId·4=ID·7=제네릭. 실패 시 `false` + 사유, 예외 없음 |
+| `MessageFrame.TryValidate` | **대상 타입이 필요 없는 규칙만**: 헤더 존재·flag 니블이 단일 정의 종류·종류별 헤더 바이트 완비·payload 길이 정합. 타입 대조(KI-5)와 payload 규칙(KI-36)은 대상 타입이 있어야 판정되므로 `Deserialize` 계열에 남는다 — 그 디코딩 부품은 `MessageWireFormat` 한 곳에서 공유한다(디스패치 라우팅도 같은 해독기 사용) |
+| `MessageFrame.FormatDump` | 2줄 고정: 헤더 요약(종류·카테고리 숫자·MessageId+타입 이름 또는 `(unregistered)`/`none (NonId frame)`·제네릭 classId·payload 위치/길이) + hex 32바이트 미리보기(`… (+N byte(s))`, payload 없으면 `hex (no payload)`). 깨진 입력은 `frame N byte(s) \| unreadable: <사유>` 한 줄 |
+| 무예외 계약 | 깨진 입력 100케이스 무작위 루프 + 실제 프레임의 모든 잘림 길이에서 예외 0 (테스트로 고정) |
+
+검증: `Test/MessageProtocol.Tests/Frames/MessageFrameTests.cs` 10건/15케이스 — 정상(Standalone·NonId·제네릭)·카테고리 니블·실패 5형태(빈/짧은/제네릭 잘림/flag 니블 오류 2종)·잘림 루프·덤프 골든 3종·깨진 입력 100케이스. 이빨 확인: `TryPeek` 이 해독한 `headerSize` 를 무시하도록 되돌리면 6건이 실패한다.
+
 ## 관련
 
 - [[ADR-0001-Rewrite-Bootstrap]] — 구현 전 확정 결정 (네임스페이스·테스트·순서·버전)

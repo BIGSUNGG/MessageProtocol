@@ -139,15 +139,12 @@ namespace MessageProtocol
         }
 
         /// <summary>
-        /// Header flags to declared kind. The generic flag nibble is 0 (reserved), and a generic construction is a
-        /// standalone message on the wire, so "no kind flag" reads as Standalone rather than Automatic.
+        /// Header flags to declared kind through the wire decoder, so the catalog and frame inspection can never disagree.
+        /// A declared type always writes one of the five defined nibbles; the fallback only keeps the shape total.
         /// </summary>
         static MessageKind DecodeKind(MessageFlag flags)
         {
-            if ((flags & MessageFlag.NonIdMessage) != 0) return MessageKind.NonId;
-            if ((flags & MessageFlag.Parent) != 0) return MessageKind.Parent;
-            if ((flags & MessageFlag.Child) != 0) return MessageKind.Child;
-            return MessageKind.Standalone;
+            return MessageWireFormat.TryDecodeKind(flags, out MessageKind kind) ? kind : MessageKind.Standalone;
         }
     }
 }

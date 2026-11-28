@@ -180,6 +180,20 @@ Choose the **generic** path when the static type is known (fastest, no boxing); 
 - A rejection is not a rollback: header rejection leaves the target untouched, a mid-payload failure leaves the members already read applied, and the reader never advances on failure (the same bytes can be reported or retried).
 - Closed generic constructions emit no module initializer, so they have no populate delegate — `DeserializeInto` throws `InvalidOperationException` (their `Deserialize<T>` still works). Value-type roots are not reusable.
 
+## Frame inspection (`MessageFrame`)
+
+Diagnostics that never throw, even on random bytes:
+
+| Call | Use |
+| ---- | --- |
+| `MessageFrame.TryPeek(frame, out FrameHeader header, out string? error)` | What is this frame? `PayloadOffset` 1 = NonId (`MessageId` null), 4 = ID message, 7 = generic (`ClassId` set) |
+| `MessageFrame.TryValidate(frame, out string? error)` | Is this structurally a frame: header present, flag nibble a single defined kind, header bytes complete, payload length consistent |
+| `MessageFrame.FormatDump(frame)` | 2-line log dump: header summary + `MessageCatalog` type name (numeric id when unregistered) + 32-byte hex preview |
+| `MessageWireFormat.TryReadKind/TryReadCategory/TryReadMessageId/TryReadClassId/TryReadHeader` | Raw header decode (`ReadOnlySpan<byte>` in, `bool` out) — shared with dispatch |
+
+- `TryValidate` is deliberately type-agnostic: a wrong-type frame (KI-5), NonId trailing bytes and payload rules (KI-36 reference tags, UTF-8, lengths) need the target type and stay in `Deserialize`.
+- The dump prints the category as a number (`15 (0xF)`), because `MessageCategory` carries a `CategoryMask` alias for `0x0F` and `ToString()` may return that alias.
+
 ## Exceptions & Errors
 
 ### Compile-time diagnostics (MSGPROT001–018)
@@ -286,7 +300,7 @@ Inside hand-written `Serialize`/`Deserialize` implementations, `SerializeContext
 
 Touch these only for custom framing tools, wire inspectors, or manual implementations:
 
-- `MessageWireFormat` — header sizes (`NonIdHeaderSize` 1, `IdHeaderSize` 4, `GenericIdHeaderSize` 7), masks, and helpers: `ComposeHeaderByte(flags, category)`, `ComposeMessageId(flags, category, value)`, `GetFlags`, `GetCategory`, `HasEmbeddedMessageId`, `IsGenericMessage`.
+- `MessageWireFormat` — header sizes (`NonIdHeaderSize` 1, `IdHeaderSize` 4, `GenericIdHeaderSize` 7), masks, and helpers: `ComposeHeaderByte(flags, category)`, `ComposeMessageId(flags, category, value)`, `GetFlags`, `GetCategory`, `HasEmbeddedMessageId`, `IsGenericMessage`. Reverse: `TryReadKind`, `TryReadCategory`, `TryReadMessageId`, `TryReadClassId`, `TryReadHeader` (all `bool`, no exceptions).
 - `MessageFlag` — the header's high-nibble flags: `NonIdMessage`, `Standalone`, `Parent`, `Child`, `IdMessage` (the three ID-bearing kinds), `Generic` (reserved flag-nibble value 0 — `MessageWireFormat.IsGenericMessage(headerByte)` recognizes generic messages by it, then the 3 ClassId bytes select the construction).
 - `MessageIdHash` — the FNV-1a 24-bit hash (constants `OffsetBasis`, `Prime`) that derives IDs from full names.
 

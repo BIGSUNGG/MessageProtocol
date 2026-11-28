@@ -282,6 +282,27 @@ The overwrite is complete, never a merge: a reference member the wire marks `nul
 
 Rejection is not a rollback: a rejected header leaves the target untouched, a failure mid-payload leaves the members already read applied, and the reader is never advanced on failure. Reuse works for generated non-generic messages and for hand-written types that call `MessageSerializer.RegisterPopulate` themselves; closed generic constructions have no populate delegate and throw `InvalidOperationException`.
 
+### Inspecting a frame (`MessageFrame`)
+
+`MessageFrame` answers "what is this frame, and is it even a frame?" without deserializing it — for logs, broken-frame triage and edge proxies:
+
+```csharp
+if (MessageFrame.TryPeek(frame, out FrameHeader header, out string? why))
+{
+    uint id = header.MessageId!.Value;          // null for NonId frames
+    string type = header.Kind.ToString();       // kind/category are decoded from the header nibbles
+}
+else
+{
+    logger.LogWarning("bad frame: {Reason}", why);
+}
+
+bool structurallySound = MessageFrame.TryValidate(frame, out string? validateError);
+string dump = MessageFrame.FormatDump(frame);   // 2 lines: header summary + 32-byte hex preview
+```
+
+None of these throw, including on random bytes. `TryValidate` only checks what needs no target type: header present, flag nibble a single defined kind, header bytes complete for that kind, payload length consistent. Type mismatch (KI-5) and payload rules (KI-36) need the target type and stay in `Deserialize`. The header decode itself lives in `MessageWireFormat.TryReadHeader` and is shared with dispatch, so a dump and a routing decision always read the same bytes the same way.
+
 ## Cautions
 
 **`SerializePooled` returns a pooled buffer you must dispose.** The returned `PooledBuffer` owns a rented buffer — call `Dispose` after use (the buffer goes back to the pool). `Dispose` is idempotent and safe on any struct copy: copies share one ownership holder, so no matter which copy disposes, the pool return happens exactly once.

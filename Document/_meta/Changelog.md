@@ -2,6 +2,15 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-29 (3) (라운드 2 · F05 프레임 판독·비예외 검증·덤프)
+
+- **신규 공개 표면** — `FrameHeader`(readonly record struct)·`MessageFrame.TryPeek/TryValidate/FormatDump`(`Source/MessageProtocol.Core/Diagnostics/MessageFrame.cs`), `MessageWireFormat.TryReadKind/TryReadCategory/TryReadMessageId/TryReadClassId/TryReadHeader/TryDecodeKind`. 와이어 포맷·기존 시그니처 불변 — 전부 읽기 전용 진단이다.
+- **규칙 복제 방지** — 헤더 해독은 `MessageWireFormat.TryReadHeader` 한 곳에 있고, `MessageFrame` 과 object 디스패치 라우팅(`ReadMessageIdFromHeader`, generic ClassId 판독 2곳)이 같은 해독기를 쓴다. 디스패치의 손수 조립(`data[1] << 16 | …`)이 사라졌다. NonId 경계 판정은 종전대로 `HasEmbeddedMessageId` 하나를 양쪽이 공유한다.
+- **검증 경계** — `TryValidate` 는 대상 타입 없이 판정 가능한 것만 본다(헤더 존재·정의된 flag 니블·종류별 헤더 완비·payload 길이 정합). 타입 대조(KI-5)와 payload 규칙(KI-36)은 대상 타입이 필요하므로 `Deserialize` 계열에 남는다 — 문서에 명시.
+- **덤프** — 2줄 고정 포맷. 카테고리는 숫자로 찍는다(`MessageCategory.CategoryMask` 가 0x0F 별칭이라 `ToString()` 이 `Category15` 대신 `CategoryMask` 를 낼 수 있음 — 테스트가 골든으로 고정). 미등록 MessageId 는 `(unregistered)` 로 숫자만 남기고, 제네릭은 `classId` 세그먼트가 붙는다.
+- **테스트** — 406 → **421**(net8.0·net9.0 각각, 실패 0·건너뜀 0): `Frames/MessageFrameTests.cs` 10건(15케이스). 깨진 입력 100케이스 무작위 + 실제 프레임의 모든 잘림 길이에서 예외 0. 이빨 확인: `TryPeek` 이 해독한 `headerSize` 를 무시하게 되돌리면 6건 실패, 복구 후 전건 통과.
+- **생성기 영향 없음** — `Source/Shared/MessageWireFormat.cs` 는 생성기에도 링크되지만 추가된 멤버는 생성기가 쓰지 않는다(빌드 경고 0 유지, Roslyn 4.3/netstandard2.0 컴파일 확인).
+
 ## 2026-11-29 (2) (라운드 2 · F02 기존 인스턴스 역직렬화)
 
 - **신규 공개 API** — `MessageBufferReader.DeserializeInto<T>(T)` 확장, `MessageSerializer.TryDeserializeInto<T>(ref MessageBufferReader, T, out string?)`, `MessageSerializer.RegisterPopulate<T>(TypedPopulateRefAction<T>)`, `SerializerPrefill` 계열의 `TypedPopulateRefAction<T>(ref MessageBufferReader, T)` (`Source/MessageProtocol.Core/Serialize/MessageSerializer.DeserializeInto.cs`, `MessageSerializer.Cache.cs`). 기존 공개 시그니처·와이어 포맷·프레임 레이아웃 불변(ADR-0006 동결 유지) — 재사용은 이미 쓰던 읽기 순서를 그대로 소비한다.

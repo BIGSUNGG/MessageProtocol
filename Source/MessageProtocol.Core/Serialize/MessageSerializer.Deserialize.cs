@@ -158,12 +158,11 @@ namespace MessageProtocol.Serialize
 
             if (generic)
             {
-                if (data.Length < MessageWireFormat.GenericIdHeaderSize)
+                if (!MessageWireFormat.TryReadClassId(data, out uint classId))
                 {
                     throw new ArgumentException($"Message data is too short to read the {MessageWireFormat.GenericIdHeaderSize}-byte generic header.");
                 }
 
-                uint classId = (uint)data[4] << 16 | (uint)data[5] << 8 | data[6];
                 if (!_genericReaderDispatch.TryGetValue(GenericDispatchKey(messageId, classId), out var genericInvoker))
                 {
                     throw CreateNotRegisteredException(header, messageId, classId, generic: true);
@@ -255,12 +254,11 @@ namespace MessageProtocol.Serialize
 
             if (MessageWireFormat.IsGenericMessage(unread[0]))
             {
-                if (unread.Length < MessageWireFormat.GenericIdHeaderSize)
+                if (!MessageWireFormat.TryReadClassId(unread, out uint classId))
                 {
                     throw new ArgumentException($"Reader data is too short to read the {MessageWireFormat.GenericIdHeaderSize}-byte generic header.");
                 }
 
-                uint classId = (uint)unread[4] << 16 | (uint)unread[5] << 8 | unread[6];
                 if (!_genericReaderDispatch.TryGetValue(GenericDispatchKey(messageId, classId), out invoker))
                 {
                     throw CreateNotRegisteredException(unread[0], messageId, classId, generic: true);
@@ -285,20 +283,19 @@ namespace MessageProtocol.Serialize
 
         static uint ReadMessageIdFromHeader(ReadOnlySpan<byte> data)
         {
-            byte header = data[0];
-            uint messageId = (uint)header << 24;
-            if (!MessageWireFormat.HasEmbeddedMessageId(header))
+            // One decoder for the whole library: frame inspection (MessageFrame/TryReadMessageId) reads the same bytes the
+            // same way, so a routing key and a diagnostic dump can never disagree about what the wire said.
+            if (MessageWireFormat.TryReadMessageId(data, out uint messageId))
             {
                 return messageId;
             }
-            if (data.Length < MessageWireFormat.IdHeaderSize)
+
+            if (!MessageWireFormat.HasEmbeddedMessageId(data[0]))
             {
-                throw new ArgumentException($"Message data is too short to read the {MessageWireFormat.IdHeaderSize}-byte message id.");
+                return (uint)data[0] << 24;
             }
-            messageId |= (uint)data[1] << 16;
-            messageId |= (uint)data[2] << 8;
-            messageId |= data[3];
-            return messageId;
+
+            throw new ArgumentException($"Message data is too short to read the {MessageWireFormat.IdHeaderSize}-byte message id.");
         }
 
         internal static void RegisterReaderInvoker(uint messageId, BufferReaderFunc invoker)

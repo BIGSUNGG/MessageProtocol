@@ -20,7 +20,7 @@ updated: 2026-11-29
 | `MessageWireFormat` | 헤더 크기·상수·MessageId 조립/분해 헬퍼 |
 | `MessageFlag` | 헤더 flags 니블 (`NonIdMessage` / `Standalone` / `Parent` / `Child`) |
 
-`MessageWireFormat` 상수: `NonIdHeaderSize=1`, `IdHeaderSize=4`, `GenericIdHeaderSize=7`(제네릭 헤더 = 헤더 1바이트 + MessageId 3바이트 + 구성 ClassId 3바이트), `NullSizedPayloadLength=-1`, `DefaultStreamCapacity=256`, `NibbleMask=0x0F`, `MessageIdValueMask=0x00FFFFFF`. `MessageFlag` 니블은 `NonIdMessage`/`Standalone`/`Parent`/`Child` 외에 **`Generic`(플래그 니블 0 예약)** — 제네릭 와이어 메시지는 전용 플래그로 조립되고 `IsGenericMessage(header)` 로 판별한다.
+`MessageWireFormat` 상수: `NonIdHeaderSize=1`, `IdHeaderSize=4`, `GenericIdHeaderSize=7`(제네릭 헤더 = 헤더 1바이트 + MessageId 3바이트 + 구성 ClassId 3바이트), `NullSizedPayloadLength=-1`, `DefaultStreamCapacity=256`, `NibbleMask=0x0F`, `MessageIdValueMask=0x00FFFFFF`. `MessageFlag` 니블은 `NonIdMessage`/`Standalone`/`Parent`/`Child` 외에 **`Generic`(플래그 니블 0 예약)** — 제네릭 와이어 메시지는 전용 플래그로 조립되고 `IsGenericMessage(header)` 로 판별한다. 역방향 해독(`TryReadKind`·`TryReadCategory`·`TryReadMessageId`·`TryReadClassId`·`TryReadHeader`)은 예외 없이 `bool` 을 돌려주며 [프레임 판독·덤프](#프레임-판독덤프-messageframe) 와 디스패치 라우팅이 공유한다.
 
 버퍼 I/O 계약: 위치는 forward-only — `Skip`·`Advance` 는 음수 `count` 를 `ArgumentOutOfRangeException` 으로 거부하고(되돌려 이미 소비·기록한 구간을 다시 읽거나 덮어쓰는 것 차단), 범위를 넘는 전진은 reader `EndOfStreamException` / writer `InvalidOperationException` 을 던진다. 문자열 길이 접두사는 `-1` 만 null 이고 그 외 음수는 `InvalidDataException` 으로 거부된다. 버퍼는 단일 `byte[]` 이라 페이로드 상한은 배열 상한(`0X7FEFFFFF` 바이트)이며, 이를 넘는 문자열은 `WriteString` 이 `ArgumentException` 으로 거부한다(용량 산술은 `long` — int 오버플로로 증설이 건너뛰어지지 않음). writer 증설도 `long` 산술 + 상한 clamp 라 1GB 너머에서도 **배증 여지를 유지**한다(정확 요구량 대여로 퇴보해 성장 비용이 제곱이 되지 않음 — Known-Issues KI-7), 상한을 넘는 용량 요구는 할당을 시도하지 않고 `InvalidOperationException` 으로 거부한다. `PatchInt32(offset, value)` 는 **기록된 구간**(`0 .. Length-4`) 안에서만 동작하고 밖이면 `ArgumentOutOfRangeException` — 대여 배열의 미기록 바이트(나중에 풀로 돌아감)에 쓰지 못한다.
 
@@ -100,6 +100,33 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 - **거부는 롤백이 아니다** — 헤더가 거부되면 `target` 은 손대지 않은 상태다. 헤더가 통과한 뒤 페이로드 중간에서 실패하면 이미 읽은 멤버는 반영된 채로 남는다(되돌리려면 그래프 사본이 필요하다). 실패한 리더 위치는 진행되지 않으므로 같은 바이트를 보고·재시도할 수 있다. 실패 후 인스턴스를 계속 쓰려면 다시 채우거나 버려야 한다.
 
 지원 범위: 재사용은 **생성기 등록 타입**(비제네릭 메시지)과 populate 델리게이트를 직접 등록한 손수 타입에 한한다. 닫힌 제네릭 구성은 모듈 이니셜라이저를 방출하지 않아 populate 델리게이트가 없으므로 `DeserializeInto` 가 타입 이름을 담은 `InvalidOperationException` 을 던진다(제네릭 메시지도 `Deserialize<T>` 는 종전대로 동작). 값 타입 루트는 재사용 대상이 아니다.
+
+## 프레임 판독·덤프 (`MessageFrame`)
+
+프레임을 **역직렬화하지 않고** 무슨 메시지인지, 프레임 구조가 성립하는지, 로그에 무엇을 찍을지 답하는 진단 표면. 잘못된 입력에도 예외를 던지지 않는다 — 진단 도구가 설명해야 하는 프레임에서 먼저 죽으면 안 된다.
+
+| API | 반환 | 설명 |
+| ----- | ------ | ------ |
+| `FrameHeader` (`readonly record struct`) | — | `uint? MessageId`, `uint ClassId`, `MessageKind Kind`, `MessageCategory Category`, `int PayloadOffset`, `int PayloadLength`. `PayloadOffset` 이 프레임 종류를 말해준다: `1`=NonId(`MessageId` null, `ClassId` 0), `4`=ID 메시지, `7`=제네릭(`ClassId` 유효) |
+| `MessageFrame.TryPeek(ReadOnlySpan<byte>, out FrameHeader, out string? error)` | `bool` | 헤더 해독. 빈 프레임·정의되지 않은 flag 니블·헤더 바이트 부족이면 `false` + 사유 |
+| `MessageFrame.TryValidate(ReadOnlySpan<byte>, out string? error)` | `bool` | 프레임 **구조** 검증(헤더 존재·정의된 종류·종류별 헤더 바이트 완비·payload 길이 정합). 대상 타입이 필요 없는 규칙만 담는다 |
+| `MessageFrame.FormatDump(ReadOnlySpan<byte>)` | `string` | 헤더 요약 + `MessageCatalog` 로 해석한 타입 이름(미등록이면 숫자만) + payload hex 32바이트 미리보기 |
+| `MessageWireFormat.TryReadKind/TryReadCategory/TryReadMessageId/TryReadClassId` | `bool` | 헤더 바이트만으로 종류·카테고리·MessageId·구성 ClassId 를 읽는 역함수. 모두 무예외 |
+| `MessageWireFormat.TryReadHeader(...)` | `bool` | 위 넷 + `headerSize`·`isGeneric`·실패 사유를 한 번에. `MessageFrame` 과 디스패치 라우팅이 **같은 해독기**를 쓴다 |
+
+덤프 출력(2줄 고정):
+
+```
+frame 8 byte(s) | kind Standalone | category 0 (0x0) | messageId 0x20000064 (MessageProtocol.Tests.Fixtures.FlatMessage) | payload 4 byte(s) at 4
+hex 2A 00 00 00
+```
+
+- 카테고리는 숫자로 찍는다 — `MessageCategory` 에 `CategoryMask`(0x0F) 별칭이 있어 `ToString()` 이 값에 따라 `Category15` 대신 `CategoryMask` 를 낼 수 있다.
+- 미등록 MessageId 는 `(unregistered)`, NonId 는 `messageId none (NonId frame)`, 제네릭은 `| classId <n>` 세그먼트가 붙는다.
+- payload 가 32바이트를 넘으면 미리보기 뒤에 `… (+N byte(s))` 가 붙고, payload 가 없으면 `hex (no payload)`.
+- 깨진 입력은 한 줄이다: `frame 0 byte(s) | unreadable: Frame is empty; a message frame needs at least a header byte.`
+
+**경계** — `TryValidate` 는 "이 바이트가 프레임인가"만 답한다. 타입 대조(KI-5: 다른 타입의 프레임, NonId 잔여 바이트)와 payload 규칙(KI-36 참조 태그, 엄격 UTF-8, 길이 접두사)은 **대상 타입이 있어야** 판정할 수 있으므로 `Deserialize` 계열에 그대로 남는다. 그 규칙들의 디코딩 부품(헤더·id·classId·경계 판정 `HasEmbeddedMessageId`)은 `MessageWireFormat` 한 곳에 있고 진단·디스패치·생성기가 모두 그 부품을 쓴다.
 
 ## MessageSerializer
 
