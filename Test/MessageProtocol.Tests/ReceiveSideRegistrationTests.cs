@@ -110,6 +110,13 @@ public class ReceiveSideRegistrationTests
         MessageSerializer.RegisterAssembly(protocol);
         var decodedAgain = MessageSerializer.Deserialize(frame);
         Assert.Equal(21, (int)decodedAgain.GetType().GetProperty("Value")!.GetValue(decodedAgain)!);
+
+        // The registration above is process-wide, so the contract drift gate must not see this in-memory assembly:
+        // otherwise the golden snapshot would match or fail depending on which test class xUnit ran first.
+        string golden = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Contracts", "message-catalog.json")).Replace("\r\n", "\n");
+        string reviewed = MessageProtocol.ContractSnapshot.ContractSnapshotFile.Serialize(
+            MessageProtocol.Tests.Contracts.ReviewedContracts.Filter(MessageProtocol.MessageCatalog.Snapshot()));
+        Assert.Equal(golden, reviewed);
     }
 
     [Fact]

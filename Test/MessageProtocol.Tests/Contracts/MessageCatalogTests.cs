@@ -28,7 +28,10 @@ namespace MessageProtocol.Tests.Contracts
         public void Snapshot_Matches_Golden_Contract_File()
         {
             string expected = File.ReadAllText(GoldenPath).Replace("\r\n", "\n");
-            IReadOnlyList<MessageContract> actualContracts = MessageCatalog.Snapshot();
+
+            // A protocol assembly registered at runtime by the receive-side tests adds its contract to the catalog, so the
+            // gate compares only the contracts compiled into the shipped assemblies.
+            IReadOnlyList<MessageContract> actualContracts = ReviewedContracts.Filter(MessageCatalog.Snapshot());
             string actual = ContractSnapshotFile.Serialize(actualContracts);
 
             if (expected == actual)
