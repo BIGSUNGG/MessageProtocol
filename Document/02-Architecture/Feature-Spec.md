@@ -292,10 +292,11 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | 생성기 | `[assembly: MessageProtocolScope("billing")]` 가 있으면 그 어셈블리의 등록 호출을 `ProtocolScope.For("billing").Register…` 로 **호출 지점에 인라인**(모듈 이니셜라이저 순서 무관). 어트리뷰트가 없으면 종전과 **바이트 단위 동일**한 `MessageSerializer.Register…` |
 | 잘못된 id | 빈/공백 id 는 컴파일 타임 **`MSGPROT024`**(Error) + 기본 스코프 폴백(로드 시점 예외 금지) |
 | 지문 | 레이아웃 지문은 스코프와 무관하게 같다(스코프는 와이어에 없으므로) |
+| 제네릭 ClassId | 생성된 `Serialize`/`Deserialize` 의 ClassId 조회·대조가 **그 어셈블리의 스코프**를 쓴다(`ProtocolScope.For("billing").GetGenericClassId<T>()`, 기본 스코프는 종전 리터럴). 기본 스코프를 읽으면 스코프 어셈블리에서 쓰기는 ClassId 0 으로 즉사하고, 읽기 기대값 0 이 KI-5 대조 게이트를 휴면시킨다. 미등록 구성·미등록 타입 안내 문구도 그 스코프를 지목한다 |
 | 카탈로그 | `Snapshot(scope)`·`Verify(expected, scope)`·`ProtocolIds()` 추가. `Snapshot()`·`Verify()` 는 기본 스코프. `MessageContract` 6필드·골든 스키마 불변 |
 | 버전 | **3.5.0 (minor)** — 추가형·옵트인. 파괴적 요소 없음 → 마이그레이션 불필요 |
 
-검증: `Test/MessageProtocol.Tests/ProtocolScopeTests.cs` 9건 — 런타임 방출 어셈블리 2개가 같은 wire id(`0x207EA610`)를 각자 등록해 다른 타입으로 해석, 교차 스코프 프레임 거부(`MSGPROT102`), 타입 소유 충돌(`MSGPROT101`)+상태 불변, 실패한 등록의 클레임 되돌림 후 재시도 성공, 스코프별 카탈로그·기본 카탈로그 불변, 생성기 방출문 대조(`ProtocolScope.For(…)` vs `MessageSerializer`), 지문 스코프 무관, `MSGPROT024`. 기존 482건 회귀 0(총 491, net8.0·net9.0 각각).
+검증: `Test/MessageProtocol.Tests/ProtocolScopeTests.cs` 17건 — 런타임 방출 어셈블리 3개가 같은 wire id(`0x207EA610`)를 각자 등록해 다른 타입으로 해석, 교차 스코프 프레임 거부(`MSGPROT102`), 타입 소유 충돌(`MSGPROT101`)+상태 불변, **다른 스코프**에서 관측하는 클레임 해제, 스코프별 카탈로그·기본 카탈로그 불변, 생성기 방출문 대조(`ProtocolScope.For(…)` vs `MessageSerializer`, 제네릭 ClassId 조회 포함), 지문 스코프 무관, `MSGPROT024`, 스코프 제네릭 구성 왕복, 같은 선언의 다른 구성 ClassId 거부(KI-5), 두 스코프가 함께 소유한 id 의 미등록 처리, 위임 표면(`SerializePooled`·`SerializeToWriter`·`DeserializeExact`·`DeserializeFromReader`), 리플렉션 등록 오버로드의 스코프 발행, 스코프를 지목하는 미등록 안내. 기존 482건 회귀 0(총 499, net8.0·net9.0 각각). 되돌림 프로브 4건(ClassId 조회·클레임 해제·다중 소유 가드·안내 문구)이 각각 해당 테스트만 실패시킨다.
 
 ## 관련
 

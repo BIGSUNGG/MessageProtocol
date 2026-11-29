@@ -25,11 +25,20 @@ public class ProtocolScopeTests
 {
     const uint SharedMessageIdValue = 0x7EA610;   // alpha and beta both register this value
     const uint AlphaOnlyMessageIdValue = 0x7EA611; // alpha only — a frame no other scope can claim
+    const uint ScopedEnvelopeMessageIdValue = 0x7EA620; // the generic probe protocol's declaration (two constructions)
     const uint ClaimProbeMessageIdValue = 0x7EA6F0;
+    const uint ClaimOtherMessageIdValue = 0x7EA6F1;
+    const uint ReflectionMessageIdValue = 0x7EA6F3;
 
     static readonly Lazy<ProbeProtocols> Protocols = new(EmitProtocols, isThreadSafe: true);
 
-    sealed record ProbeProtocols(Assembly Alpha, Assembly Beta, string AlphaGenerated, string BetaGenerated);
+    sealed record ProbeProtocols(
+        Assembly Alpha,
+        Assembly Beta,
+        Assembly Generic,
+        string AlphaGenerated,
+        string BetaGenerated,
+        string GenericGenerated);
 
     /// <summary>The composed wire id a message id value takes when it is registered (header byte included).</summary>
     static uint WireId(uint messageIdValue)
@@ -175,7 +184,87 @@ public class ProtocolScopeTests
         Assert.Equal(5, decoded.Value);
     }
 
-    // ---------------- catalog ----------------
+    [Fact]
+    public void a_failed_registration_releases_the_type_claim_for_another_scope()
+    {
+        ProtocolScope first = ProtocolScope.For("probe-release-first");
+        ProtocolScope second = ProtocolScope.For("probe-release-second");
+
+        // Validation rejects a NonId-flagged id on a HasId registration, and it runs *after* the type claim: the attempt fails
+        // without publishing anything, so the claim is the only trace it leaves.
+        Assert.Throws<InvalidOperationException>(() =>
+            first.RegisterHasIdMessage<ScopeClaimOtherProbeMessage>(
+                ScopeClaimOtherProbeMessage.Serialize,
+                ScopeClaimOtherProbeMessage.Deserialize,
+                MessageWireFormat.ComposeMessageId(MessageFlag.NonIdMessage, (byte)MessageCategory.Category0, 0)));
+
+        // Retrying in the same scope cannot observe a leaked claim — the scope that leaked it is already the owner, and
+        // ClaimTypeOwnership treats "this scope already owns it" as success. A different scope can: a leaked claim would refuse
+        // this registration with MSGPROT101 naming probe-release-first even though nothing was ever published for the type.
+        second.RegisterHasIdMessage<ScopeClaimOtherProbeMessage>(
+            ScopeClaimOtherProbeMessage.Serialize,
+            ScopeClaimOtherProbeMessage.Deserialize,
+            WireId(ClaimOtherMessageIdValue));
+
+        Assert.Same(second, ProtocolScope.FindOwner(typeof(ScopeClaimOtherProbeMessage)));
+        Assert.False(first.Contains(WireId(ClaimOtherMessageIdValue)));
+        Assert.Empty(MessageCatalog.Snapshot(first));
+        Assert.Equal(9, ReadValue(second.Deserialize(StandaloneFrame(ClaimOtherMessageIdValue, value: 9))));
+    }
+
+    // ---------------- scoped generic constructions (ADR-0013 §6) ----------------
+
+    [Fact]
+    public void a_scoped_generic_construction_round_trips_through_its_scope()
+    {
+        ProbeProtocols protocols = Protocols.Value;
+        ProtocolScope scope = ProtocolScope.For("probe-generic");
+        Type intConstruction = ScopedEnvelopeType(protocols, typeof(int));
+
+        // The construction was registered into probe-generic only. The generated write path read the construction ClassId from the
+        // default scope, where it is 0, so serializing threw "not registered" on the first byte of every scoped generic message.
+        // A generic declaration keys its frames by its declared id (it is not composed with a flag byte), unlike a standalone message.
+        Assert.True(scope.Contains(ScopedEnvelopeMessageIdValue));
+        Assert.False(ProtocolScope.Default.Contains(ScopedEnvelopeMessageIdValue));
+
+        byte[] frame = scope.Serialize(CreateEnvelope(intConstruction, value: 17));
+
+        // 4-byte wire header, then the 3-byte construction ClassId this assembly registered (1).
+        Assert.Equal(0x00, frame[0]);
+        Assert.Equal(0x7E, frame[1]);
+        Assert.Equal(0xA6, frame[2]);
+        Assert.Equal(0x20, frame[3]);
+        Assert.Equal(17, ReadValue(scope.Deserialize(frame)));
+
+        // A second construction of the same declaration lives beside the first, with its own class id and payload.
+        Type longConstruction = ScopedEnvelopeType(protocols, typeof(long));
+        byte[] longFrame = scope.Serialize(CreateEnvelope(longConstruction, value: 23));
+        Assert.Equal(0x02, longFrame[6]);
+        Assert.Equal(longConstruction, scope.Deserialize(longFrame).GetType());
+        Assert.Equal(23, ReadValue(scope.Deserialize(longFrame)));
+    }
+
+    [Fact]
+    public void a_frame_of_another_construction_of_the_same_declaration_is_rejected()
+    {
+        ProbeProtocols protocols = Protocols.Value;
+        ProtocolScope scope = ProtocolScope.For("probe-generic");
+        Type intConstruction = ScopedEnvelopeType(protocols, typeof(int));
+        Type longConstruction = ScopedEnvelopeType(protocols, typeof(long));
+
+        // Same MessageId, same payload shape: only the 3-byte construction ClassId tells these two apart.
+        byte[] longFrame = scope.Serialize(CreateEnvelope(longConstruction, value: 4));
+        Assert.Equal(longConstruction, scope.Deserialize(longFrame).GetType());
+
+        // Object dispatch routes on (MessageId, ClassId) and is safe by construction. A direct typed read has no routing to do that
+        // for it, so the header check is the only gate (KI-5) — and while the expected ClassId came from the default scope it was 0,
+        // which disables the check and silently reinterprets the long construction's frame as the int construction.
+        var rejected = Assert.Throws<TargetInvocationException>(() => DeserializeAs(intConstruction, longFrame));
+        var invalid = Assert.IsType<InvalidDataException>(rejected.InnerException);
+        Assert.Contains("0x000002", invalid.Message);
+        Assert.Contains("0x000001", invalid.Message);
+        Assert.Contains("ScopedEnvelope", invalid.Message);
+    }
 
     [Fact]
     public void the_catalog_answers_per_scope_and_the_default_catalog_is_unchanged()
@@ -249,6 +338,42 @@ public class ProtocolScopeTests
     }
 
     [Fact]
+    public void the_generated_generic_class_id_lookup_follows_the_assembly_scope()
+    {
+        ProbeProtocols protocols = Protocols.Value;
+
+        // Both the write path (class id to write) and the read path (expected class id for the KI-5 gate) name the scope the
+        // assembly registered into. A default-scope lookup gives 0 there, which throws on write and sleeps the gate on read.
+        Assert.Contains("ProtocolScope.For(\"probe-generic\").GetGenericClassId<ScopedEnvelope<T>>()", protocols.GenericGenerated);
+        Assert.DoesNotContain("MessageSerializer.GetGenericClassId<", protocols.GenericGenerated);
+
+        // The guidance the write path throws must name a call that fills the same registry, or a scoped user follows it into the
+        // default scope and meets the identical exception. It is emitted as a C# string literal, so its inner quotes are escaped.
+        Assert.Contains(
+            "ProtocolScope.For(\\\"probe-generic\\\").RegisterGenericConstruction at startup",
+            protocols.GenericGenerated);
+
+        // Default scope: the historical receiver, unchanged.
+        string unscoped = EmitProtocol("ScopeProbeGenericUnscoped", """
+            using MessageProtocol;
+
+            namespace ProbeNs
+            {
+                [Message(MessageKind.Standalone, 0x7EA623)]
+                [GenericMessage(typeof(UnscopedEnvelope<int>), ClassId = 1)]
+                public partial class UnscopedEnvelope<T>
+                {
+                    public int Value { get; set; }
+                }
+            }
+            """).Generated;
+
+        Assert.Contains("MessageSerializer.GetGenericClassId<UnscopedEnvelope<T>>()", unscoped);
+        Assert.Contains("or call MessageSerializer.RegisterGenericConstruction at startup.", unscoped);
+        Assert.DoesNotContain("ProtocolScope.For(", unscoped);
+    }
+
+    [Fact]
     public void the_layout_fingerprint_does_not_depend_on_the_scope()
     {
         const string Message = """
@@ -301,6 +426,97 @@ public class ProtocolScopeTests
         Assert.Contains("MessageSerializer.RegisterHasIdMessage<InvalidScopeMessage>(", result.Generated);
     }
 
+    // ---------------- delegated entry points ----------------
+
+    [Fact]
+    public void an_id_owned_by_two_other_scopes_is_unknown_rather_than_a_guess()
+    {
+        ProbeProtocols protocols = Protocols.Value;
+        ProtocolScope third = ProtocolScope.For("probe-two-owner");
+        byte[] shared = StandaloneFrame(SharedMessageIdValue, value: 3);
+
+        // alpha and beta both route this id (that is the feature), so naming one of them as the owner would be a guess. The frame
+        // stays an unknown id — the published KeyNotFoundException, not the frame-ownership diagnostic — and nothing registers.
+        Assert.True(ProtocolScope.For("probe-alpha").Contains(WireId(SharedMessageIdValue)));
+        Assert.True(ProtocolScope.For("probe-beta").Contains(WireId(SharedMessageIdValue)));
+
+        var rejected = Assert.Throws<KeyNotFoundException>(() => third.Deserialize(shared));
+        Assert.False(rejected is ProtocolScopeMismatchException);
+        Assert.Contains(WireId(SharedMessageIdValue).ToString(), rejected.Message);
+        Assert.DoesNotContain("belongs to that protocol", rejected.Message);
+        Assert.False(third.Contains(WireId(SharedMessageIdValue)));
+        Assert.Empty(MessageCatalog.Snapshot(third));
+        Assert.Equal(21, ReadValue(ProtocolScope.For("probe-alpha").Deserialize(StandaloneFrame(SharedMessageIdValue, value: 21))));
+        _ = protocols;
+    }
+
+    [Fact]
+    public void an_unregistered_type_names_a_registration_call_on_the_scope_it_will_be_used_in()
+    {
+        ProtocolScope named = ProtocolScope.For("probe-guidance");
+
+        // No scope owns this type, so the named-scope path reaches the guidance instead of the ownership diagnostic.
+        var namedRejected = Assert.Throws<InvalidOperationException>(() => named.Serialize(new ScopeUnregisteredProbeMessage()));
+        Assert.Contains("is not registered for serialization", namedRejected.Message);
+        Assert.Contains("ProtocolScope.For(\"probe-guidance\").RegisterType(typeof(ScopeUnregisteredProbeMessage))", namedRejected.Message);
+        Assert.DoesNotContain("call MessageSerializer.RegisterType", namedRejected.Message);
+    }
+
+    [Fact]
+    public void the_scope_delegated_entry_points_route_into_the_scope()
+    {
+        ProbeProtocols protocols = Protocols.Value;
+        ProtocolScope alpha = ProtocolScope.For("probe-alpha");
+        Type alphaMessageType = AlphaMessageType(protocols);
+        object message = Activator.CreateInstance(alphaMessageType)!;
+        alphaMessageType.GetProperty("Value")!.SetValue(message, 33);
+
+        using (PooledBuffer pooled = alpha.SerializePooled(message))
+        {
+            Assert.Equal(33, ReadValue(alpha.Deserialize(pooled.ToArray())));
+        }
+
+        var writer = MessageBufferWriter.Create();
+        try
+        {
+            alpha.SerializeToWriter(message, ref writer);
+            byte[] frame = writer.ToArray();
+
+            // Full-consumption entry: the same frame decodes, one extra byte is a trailing-byte rejection.
+            Assert.Equal(33, ReadValue(alpha.DeserializeExact(frame)));
+            Assert.Throws<InvalidDataException>(() => alpha.DeserializeExact(frame.Concat(new byte[] { 0 }).ToArray()));
+
+            // Nested dispatch by the header at the reader's position, resolved in this scope.
+            var reader = new MessageBufferReader(frame);
+            Assert.Equal(33, ReadValue(alpha.DeserializeFromReader(ref reader)));
+        }
+        finally
+        {
+            writer.Dispose();
+        }
+    }
+
+    [Fact]
+    public void the_reflection_registration_overloads_publish_into_their_own_scope()
+    {
+        ProtocolScope scope = ProtocolScope.For("probe-reflection");
+
+        // No delegates supplied: the parameterless overload reads the type's own static contract — the path a manually
+        // implemented message takes — and it must publish into the scope it was called on.
+        scope.RegisterHasIdMessage<ScopeReflectionProbeMessage>();
+        Assert.True(scope.Contains(WireId(ReflectionMessageIdValue)));
+        Assert.Equal(11, ReadValue(scope.Deserialize(StandaloneFrame(ReflectionMessageIdValue, value: 11))));
+
+        // NonId has no id to route by, so only the writer invoker is published: the scope can write such a frame, but a reader has to
+        // be handed the type. What this checks is that the writer registration landed in the scope it was called on.
+        scope.RegisterNonIdMessage<ScopeReflectionNonIdProbeMessage>();
+        var nonId = new ScopeReflectionNonIdProbeMessage { Value = 12 };
+        byte[] frame = scope.SerializePooled(nonId).ToArray();
+        Assert.Equal(0x10, frame[0]);
+        var reader = new MessageBufferReader(frame);
+        Assert.Equal(12, ScopeReflectionNonIdProbeMessage.Deserialize(ref reader).Value);
+    }
+
     // ---------------- fixtures ----------------
 
     static ProbeProtocols EmitProtocols()
@@ -341,11 +557,32 @@ public class ProtocolScopeTests
             }
             """);
 
+        // The generic declaration gets its own scope: the catalog files a generic declaration under its declared id, so folding it
+        // into alpha would silently change alpha's contract rows instead of testing the scoped lookup this protocol is here for.
+        var generic = EmitProtocol("ScopeProbeGeneric", """
+            using MessageProtocol;
+
+            [assembly: MessageProtocolScope("probe-generic")]
+
+            namespace ScopeProbeGeneric
+            {
+                [Message(MessageKind.Standalone, 0x7EA620)]
+                [GenericMessage(typeof(ScopedEnvelope<int>), ClassId = 1)]
+                [GenericMessage(typeof(ScopedEnvelope<long>), ClassId = 2)]
+                public partial class ScopedEnvelope<T>
+                {
+                    public int Value { get; set; }
+                }
+            }
+            """);
+
         return new ProbeProtocols(
             LoadProtocol(alpha.Image),
             LoadProtocol(beta.Image),
+            LoadProtocol(generic.Image),
             alpha.Generated,
-            beta.Generated);
+            beta.Generated,
+            generic.Generated);
     }
 
     static Type AlphaMessageType(ProbeProtocols protocols)
@@ -356,6 +593,27 @@ public class ProtocolScopeTests
     static Type BetaMessageType(ProbeProtocols protocols)
     {
         return protocols.Beta.GetType("ScopeProbeBeta.BetaMessage", throwOnError: true)!;
+    }
+
+    /// <summary>The closed construction of the generic probe protocol's declaration.</summary>
+    static Type ScopedEnvelopeType(ProbeProtocols protocols, Type argument)
+    {
+        return protocols.Generic
+            .GetType("ScopeProbeGeneric.ScopedEnvelope`1", throwOnError: true)!
+            .MakeGenericType(argument);
+    }
+
+    static object CreateEnvelope(Type closedConstruction, int value)
+    {
+        object message = Activator.CreateInstance(closedConstruction)!;
+        closedConstruction.GetProperty("Value")!.SetValue(message, value);
+        return message;
+    }
+
+    /// <summary>Calls the generated <c>Deserialize(byte[])</c> of a closed construction, unwrapping the reflection wrapper.</summary>
+    static object DeserializeAs(Type closedConstruction, byte[] frame)
+    {
+        return closedConstruction.GetMethod("Deserialize", new[] { typeof(byte[]) })!.Invoke(null, new object[] { frame })!;
     }
 
     static int ReadValue(object message)
@@ -449,8 +707,7 @@ public class ProtocolScopeTests
 /// so a successful registration is proven by decoding a frame, not only by table inspection.
 /// </summary>
 public sealed class ScopeClaimProbeMessage : IHasIdMessageSerializable<ScopeClaimProbeMessage>
-{
-    public int Value { get; set; }
+{    public int Value { get; set; }
 
     public static uint MessageId => MessageWireFormat.ComposeMessageId(MessageFlag.Standalone, (byte)MessageCategory.Category0, 0x7EA6F0);
 
@@ -472,4 +729,85 @@ public sealed class ScopeClaimProbeMessage : IHasIdMessageSerializable<ScopeClai
         reader.ReadByte();
         return new ScopeClaimProbeMessage { Value = reader.ReadInt32() };
     }
+}
+
+/// <summary>
+/// Second registration probe: never owned by any scope until its test registers it, so a claim leaked by a failed attempt is
+/// observable from a *different* scope (the same-scope retry cannot see the leak).
+/// </summary>
+public sealed class ScopeClaimOtherProbeMessage : IHasIdMessageSerializable<ScopeClaimOtherProbeMessage>
+{
+    public int Value { get; set; }
+
+    public static uint MessageId => MessageWireFormat.ComposeMessageId(MessageFlag.Standalone, (byte)MessageCategory.Category0, 0x7EA6F1);
+
+    public static void Serialize(ScopeClaimOtherProbeMessage message, ref MessageBufferWriter writer)
+    {
+        uint wireId = MessageId;
+        writer.WriteByte((byte)(wireId >> 24));
+        writer.WriteByte((byte)(wireId >> 16));
+        writer.WriteByte((byte)(wireId >> 8));
+        writer.WriteByte((byte)wireId);
+        writer.WriteInt32(message.Value);
+    }
+
+    public static ScopeClaimOtherProbeMessage Deserialize(ref MessageBufferReader reader)
+    {
+        reader.ReadByte();
+        reader.ReadByte();
+        reader.ReadByte();
+        reader.ReadByte();
+        return new ScopeClaimOtherProbeMessage { Value = reader.ReadInt32() };
+    }
+}
+
+/// <summary>Hand-written id-bearing message used only by the parameterless reflection registration overload.</summary>
+public sealed class ScopeReflectionProbeMessage : IHasIdMessageSerializable<ScopeReflectionProbeMessage>
+{
+    public int Value { get; set; }
+
+    public static uint MessageId => MessageWireFormat.ComposeMessageId(MessageFlag.Standalone, (byte)MessageCategory.Category0, 0x7EA6F3);
+
+    public static void Serialize(ScopeReflectionProbeMessage message, ref MessageBufferWriter writer)
+    {
+        uint wireId = MessageId;
+        writer.WriteByte((byte)(wireId >> 24));
+        writer.WriteByte((byte)(wireId >> 16));
+        writer.WriteByte((byte)(wireId >> 8));
+        writer.WriteByte((byte)wireId);
+        writer.WriteInt32(message.Value);
+    }
+
+    public static ScopeReflectionProbeMessage Deserialize(ref MessageBufferReader reader)
+    {
+        reader.ReadByte();
+        reader.ReadByte();
+        reader.ReadByte();
+        reader.ReadByte();
+        return new ScopeReflectionProbeMessage { Value = reader.ReadInt32() };
+    }
+}
+
+/// <summary>Hand-written NonId message: a 1-byte header (0x10) and no type identity, for the NonId reflection overload.</summary>
+public sealed class ScopeReflectionNonIdProbeMessage : IMessageSerializable<ScopeReflectionNonIdProbeMessage>
+{
+    public int Value { get; set; }
+
+    public static void Serialize(ScopeReflectionNonIdProbeMessage message, ref MessageBufferWriter writer)
+    {
+        writer.WriteByte(0x10);
+        writer.WriteInt32(message.Value);
+    }
+
+    public static ScopeReflectionNonIdProbeMessage Deserialize(ref MessageBufferReader reader)
+    {
+        reader.ReadByte();
+        return new ScopeReflectionNonIdProbeMessage { Value = reader.ReadInt32() };
+    }
+}
+
+/// <summary>Never registered anywhere: the control for the unregistered-type guidance.</summary>
+public sealed class ScopeUnregisteredProbeMessage
+{
+    public int Value { get; set; }
 }

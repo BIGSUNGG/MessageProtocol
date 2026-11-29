@@ -149,7 +149,7 @@ Anything else (interface-typed containers `IDictionary<,>`/`ISet<>`, `SortedDict
 | `RegisterHasIdMessage<T>()` / `RegisterNonIdMessage<T>()` | Manual registration, including delegate overloads for hand-written serializers. |
 | `RegisterType(Type)` | Reflection-based registration for manual implementations. |
 | `RegisterAssembly(Assembly)` | Runs that assembly's generated `[ModuleInitializer]` immediately (`RuntimeHelpers.RunModuleConstructor`). Idempotent, and the startup hook for **receive-only** processes — see Exceptions/Auto-registration. |
-| `RegisterGenericConstruction<T>(classId)` / `GetGenericClassId<T>()` | Generic construction registry (manual scenarios / lookup; 0 = unregistered). |
+| `RegisterGenericConstruction<T>(classId)` / `GetGenericClassId<T>()` | Generic construction registry (manual scenarios / lookup; 0 = unregistered). Inside a `[assembly: MessageProtocolScope]` assembly the generated lookup is scope-qualified, so a construction writes the ClassId it registered and the reader compares against that same value — register it in that scope, not the default one. |
 
 Choose the **generic** path when the static type is known (fastest, no boxing); choose the **object** path only when you genuinely need runtime-type dispatch (base-typed variables, routing by wire ID).
 
@@ -184,10 +184,10 @@ A scope is a private MessageId space. The default scope is the historical behavi
 | `scope.Serialize(object)` / `SerializePooled(object)` / `SerializeToWriter(object, ref ...)` | Object dispatch against that scope's writer table |
 | `scope.Deserialize(...)` / `DeserializeExact(...)` / `DeserializeFromReader(ref ...)` | Object dispatch against that scope's reader table |
 | `scope.Contains(id)` / `TryGetRegisteredType(id, out Type)` | Whether the id is a type of this scope |
-| `[assembly: MessageProtocolScope("billing")]` | Every generated registration in the assembly targets that scope, emitted inline as `ProtocolScope.For("billing").RegisterHasIdMessage<T>(...)` |
+| `[assembly: MessageProtocolScope("billing")]` | Every generated registration in the assembly targets that scope, emitted inline as `ProtocolScope.For("billing").RegisterHasIdMessage<T>(...)` — including the generic ClassId lookup (`ProtocolScope.For("billing").GetGenericClassId<T>()`) and the "not registered" guidance, which names that scope's `RegisterGenericConstruction` / `RegisterType` |
 | `MessageCatalog.Snapshot(scope)` / `Verify(expected, scope)` / `ProtocolIds()` | Scope-scoped catalog, verification and scope list; the parameterless forms stay on the default scope |
 
-Guarantees: one CLR type belongs to exactly one scope (a second scope throws `ProtocolScopeMismatchException` with `MSGPROT101` and publishes nothing); a frame whose id exists only in another scope is rejected with `MSGPROT102` because the wire carries no protocol tag — the receiver decides the scope; the exception derives from `KeyNotFoundException`; a blank assembly attribute id is the compile error `MSGPROT024`; layout fingerprints do not depend on the scope. `ProtocolScopeMismatchException.DiagnosticCode` carries the code.
+Guarantees: one CLR type belongs to exactly one scope (a second scope throws `ProtocolScopeMismatchException` with `MSGPROT101` and publishes nothing); a frame whose id exists only in another scope is rejected with `MSGPROT102` because the wire carries no protocol tag — the receiver decides the scope; the exception derives from `KeyNotFoundException`; a blank assembly attribute id is the compile error `MSGPROT024`; layout fingerprints do not depend on the scope. `ProtocolScopeMismatchException.DiagnosticCode` carries the code. A registration that fails rolls back its type claim, so the same type can still be registered elsewhere — verify that from *another* scope, because a retry inside the same scope succeeds regardless (the claimant is already the owner).
 
 ## Instance reuse (`DeserializeInto`)
 
@@ -306,7 +306,7 @@ For custom framing, write/read payloads directly:
 
 ### Generic constructions — manual control
 
-Beyond `[GenericMessage]`: `RegisterGenericConstruction<T>(classId)` registers a closed construction at runtime, `GetGenericClassId<T>()` looks up the ClassId (0 = unregistered). A registered construction requires `public static uint MessageId` and `public static T Deserialize(ref MessageBufferReader)` on the type — the generator normally emits both. Object dispatch keys constructions by `(MessageId, ClassId)`, and the generated reader re-verifies the 3-byte ClassId against that registration, so a frame of a *different* construction of the same declaration is rejected with `InvalidDataException` instead of being reinterpreted (dormant while the construction has no ClassId — 0).
+Beyond `[GenericMessage]`: `RegisterGenericConstruction<T>(classId)` registers a closed construction at runtime, `GetGenericClassId<T>()` looks up the ClassId (0 = unregistered). A registered construction requires `public static uint MessageId` and `public static T Deserialize(ref MessageBufferReader)` on the type — the generator normally emits both. Object dispatch keys constructions by `(MessageId, ClassId)`, and the generated reader re-verifies the 3-byte ClassId against that registration, so a frame of a *different* construction of the same declaration is rejected with `InvalidDataException` instead of being reinterpreted (dormant while the construction has no ClassId — 0). In a scoped assembly both the write-side ClassId and this re-verification read `ProtocolScope.For("billing")`, so a construction registered only in the default scope stays unregistered there (ClassId 0) — register it in the scope that serializes it.
 
 ### Manual message implementations (no generator)
 

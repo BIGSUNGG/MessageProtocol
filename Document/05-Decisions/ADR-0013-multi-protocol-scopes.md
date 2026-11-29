@@ -67,12 +67,13 @@ Accepted (2026-11-30) — 구현 MP-F10, 버전 3.5.0 (minor)
 - **없으면**: 종전과 **바이트 단위로 동일한** `MessageSerializer.RegisterHasIdMessage<…>(…)` 를 방출한다. 지문·와이어 레이아웃은 스코프와 무관하게 같다(와이어에 태그가 없으므로).
 - **빈/공백 id**: 모듈 이니셜라이저에서 `ProtocolScope.For` 가 던지면 소비자 어셈블리가 `TypeInitializationException` 으로 로드 시점에 죽는다 — 선언 위치와 무관한 지점에서. 그래서 컴파일 타임 **`MSGPROT024`(Error)** 로 막고, 생성 코드는 기본 스코프로 폴백해 진단만 남긴다.
 - `RegisterPopulate<T>` 는 스코프와 무관한 타입 내재 등록이라 종전대로 `MessageSerializer` 를 쓴다.
+- **제네릭 구성 ClassId 조회도 호출 지점의 스코프를 쓴다.** 생성된 `Serialize` 의 쓰기 ClassId 와 `Deserialize` 의 KI-5 기대 ClassId 가 모두 `{registrationTarget}.GetGenericClassId<…>()` 다(기본 스코프면 종전 그대로 `MessageSerializer.GetGenericClassId<…>()`). 생성 코드가 스코프 등록 없이 기본 스코프를 읽으면 스코프 어셈블리에서 (a) 등록된 구성인데도 ClassId 가 0 이라 쓰기가 즉시 실패하고, (b) 읽기 기대값 0 이 대조 게이트를 휴면시켜 같은 선언의 다른 구성 프레임을 조용히 재해석한다. 같은 이유로 미등록 구성 안내 문구와 미등록 타입 안내 문구도 **그 스코프를 지목**한다(`ProtocolScope.For("x").RegisterGenericConstruction` / `.RegisterType`) — 기본 스코프를 지목하면 안내를 따른 소비자가 같은 예외를 다시 만난다.
 
 ### 6. 카탈로그는 스코프별로 답하되 골든 스키마는 불변
 
 | API | 의미 |
 | ---- | ---- |
-| `MessageCatalog.Snapshot(ProtocolScope)` / `Snapshot(ProtocolProtocolId)` | 그 스코프의 선언 계약(호출자 편의를 위해 id 오버로드도 제공) |
+| `MessageCatalog.Snapshot(ProtocolScope)` | 그 스코프의 선언 계약 |
 | `MessageCatalog.Verify(expected, scope)` | 그 스코프의 테이블로 검증 |
 | `MessageCatalog.ProtocolIds()` | 선언 계약을 1개 이상 가진 스코프 id 목록(정렬) |
 | `Snapshot()` / `Verify(expected)` | 종전 그대로 **기본 스코프** |
@@ -95,6 +96,7 @@ Accepted (2026-11-30) — 구현 MP-F10, 버전 3.5.0 (minor)
 - `RegisterAssembly` 동작 불변: 각 어셈블리의 모듈 이니셜라이저가 자기 스코프를 스스로 지목하므로 호출 순서·부분 로드에 영향받지 않는다.
 - 핫패스 비용 0: 제네릭 경로는 여전히 `SerializerCache<T>` 만 읽는다. 스코프는 object 디스패치·등록·카탈로그에서만 등장한다.
 - 실패 계약: 같은 스코프 내 중복 등록은 종전대로 `InvalidOperationException`, 교차 스코프는 `ProtocolScopeMismatchException`(`KeyNotFoundException` 파생) — 기존 catch 블록이 그대로 동작한다. 미등록 id 메시지 문구도 불변(스코프 정보만 앞에 붙는다).
+- **알려진 한계(미해결, 후속)** — `object`(또는 타입 매개변수 `T`) 멤버를 가진 메시지의 생성 코드는 멤버 디스패치를 여전히 `MessageSerializer.SerializeToWriter` / `DeserializeFromReader`(기본 스코프)로 방출한다(`Source/MessageProtocol.CodeGenerator/Generate/MessageSerializeCodeEmitter.Member.cs:442`, `:462`). 그런 멤버를 가진 스코프 어셈블리 메시지는 스코프 대신 기본 스코프에서 해석된다. 이 ADR 의 범위(등록·디스패치 테이블·ClassId 조회) 밖이라 고치지 않았고, 테스트도 그 조합을 약속하지 않는다.
 - 진단·예외 코드: `MSGPROT024`(빌드, 잘못된 `[assembly: MessageProtocolScope]`), `MSGPROT101`(`TypeOwnershipCode`, 타입 소유 충돌), `MSGPROT102`(`FrameOwnershipCode`, 교차 스코프 프레임).
 - 카탈로그 골든·`Verify` 스키마·직렬화 형식 불변. 스코프별 검증은 새 오버로드로만 들어간다.
 
@@ -104,6 +106,7 @@ Accepted (2026-11-30) — 구현 MP-F10, 버전 3.5.0 (minor)
 
 ## 검증
 
-- `Test/MessageProtocol.Tests/ProtocolScopeTests.cs` 9건: 기본 스코프 동일성, 같은 id → 스코프별 다른 타입, 교차 스코프 프레임 거부(`MSGPROT102`), 타입 소유 충돌 + 되돌림 프로브(`MSGPROT101`), 실패한 등록의 클레임 해제 후 재시도 성공, 스코프별 카탈로그 + 기본 골든 불변, 생성기 스코프 방출/기본 방출 대조, 스코프가 지문을 바꾸지 않음, `MSGPROT024`.
-- 기존 482건 회귀 0 (net8.0·net9.0 각각 491 통과 — 신규 9건 포함), 빌드 경고 0·오류 0, 골든 카탈로그 무변경.
-- 되돌림 프로브: 소유권 검사를 빼면 교차 스코프 등록 테스트가 실패하고, 실패 시 클레임을 해제하지 않으면 재시도 테스트가 `MSGPROT101` 로 실패한다.
+- `Test/MessageProtocol.Tests/ProtocolScopeTests.cs` 17건: 기본 스코프 동일성, 같은 id → 스코프별 다른 타입, 교차 스코프 프레임 거부(`MSGPROT102`), 타입 소유 충돌(`MSGPROT101`), **다른 스코프에서 관측하는** 클레임 해제, 스코프별 카탈로그 + 기본 골든 불변, 생성기 스코프 방출/기본 방출 대조(제네릭 ClassId 조회 포함), 스코프가 지문을 바꾸지 않음, `MSGPROT024`, 스코프 제네릭 구성 왕복, 같은 선언의 다른 구성 ClassId 거부(KI-5), 두 스코프가 함께 소유한 id 의 미등록 처리, 스코프 위임 표면(`SerializePooled`·`SerializeToWriter`·`DeserializeExact`·`DeserializeFromReader`), 리플렉션 등록 오버로드의 스코프 발행, 스코프를 지목하는 미등록 안내 문구.
+- 기존 482건 회귀 0 (net8.0·net9.0 각각 499 통과 — 신규 17건 포함), 빌드 경고 0·오류 0(`--no-incremental` 포함), 골든 카탈로그 무변경.
+- 되돌림 프로브 (각각 해당 테스트만 실패하는 것을 확인): (1) 생성 코드의 제네릭 ClassId 조회를 기본 스코프로 되돌리면 제네릭 3건 실패, (2) 등록 실패 경로에서 클레임 해제를 빼면 다른 스코프 재등록 테스트 실패, (3) "유일한 다른 소유자" 가드를 첫 소유자 반환으로 넓히면 다중 소유 테스트 실패, (4) 미등록 안내를 기본 스코프로 되돌리면 안내 테스트 실패.
+- 클레임 누수는 **같은 스코프 재시도로는 관측되지 않는다**: `ClaimTypeOwnership` 이 "이 스코프가 이미 소유" 를 성공으로 처리하므로, 누수를 보려면 **다른 스코프**에서 같은 타입을 등록해야 한다. 리뷰 지적(N3)이 바로 이 점이었다.

@@ -185,10 +185,16 @@ namespace MessageProtocol.Serialize
                 }
             }
 
+            // Naming MessageSerializer here would send a scoped caller into the default scope, where the same type is still missing
+            // and the same exception comes back, so the advice has to land where the frame will actually be written.
+            string registrationTarget = ReferenceEquals(scope, ProtocolScope.Default)
+                ? "MessageSerializer"
+                : $"ProtocolScope.For(\"{scope.ProtocolId.Value}\")";
+
             throw new InvalidOperationException(
                 $"Type '{messageType.FullName}' is not registered for serialization. " +
                 $"Ensure the type is generated via MessageProtocol.CodeGenerator and referenced so its ModuleInitializer runs, " +
-                $"or call MessageSerializer.RegisterType(typeof({messageType.Name})) manually.");
+                $"or call {registrationTarget}.RegisterType(typeof({messageType.Name})) manually.");
         }
     }
 }

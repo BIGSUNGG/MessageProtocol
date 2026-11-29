@@ -4,7 +4,7 @@ A source-generated binary message serialization library for .NET, built for game
 
 - **Targets:** `netstandard2.1` (Unity-compatible) and `net6.0+`
 - **Wire format:** compact binary headers (1–7 bytes) + little-endian payload, strict UTF-8 strings
-- **Version:** 3.2.1
+- **Version:** 3.5.0
 
 ## Packages
 
@@ -297,7 +297,7 @@ var billing = ProtocolScope.For("billing");
 var telemetry = ProtocolScope.For("telemetry");
 
 billing.Contains(0x207EA610u);                   // true
-billing.Deserialize(frame);                      // Billing.InvoiceClosed (alpha's type)
+billing.Deserialize(frame);                      // Billing.InvoiceClosed
 telemetry.Deserialize(frame);                    // ProtocolScopeMismatchException, MSGPROT102
 ```
 
@@ -307,6 +307,7 @@ The default scope *is* the historical one: `MessageSerializer.*` still means `Pr
 - **Frames do not name their protocol.** The wire format is unchanged and carries no scope tag, so a frame whose id exists only in another scope is rejected with `MSGPROT102` instead of being misread by a look-alike type. `ProtocolScopeMismatchException` derives from `KeyNotFoundException`, so existing catch blocks keep working.
 - **The generator decides the scope at the call site.** With `[assembly: MessageProtocolScope("billing")]` the emitted registration reads `ProtocolScope.For("billing").RegisterHasIdMessage<T>(...)` — module initializers within one assembly run in unspecified order, so resolving the scope object from a separate initializer would be a race; a blank id is the compile error `MSGPROT024` and the assembly falls back to the default scope instead of failing at load.
 - **The catalog is per scope.** `MessageCatalog.Snapshot(scope)` / `Verify(expected, scope)` describe one protocol and `MessageCatalog.ProtocolIds()` lists the scopes that declare contracts, while the parameterless `Snapshot()`/`Verify()` stay on the default scope — a golden file per protocol fits alongside the existing one. Layout fingerprints do not depend on the scope, because the scope is not on the wire.
+- **Generic constructions resolve their ClassId in the same scope.** The emitted `Serialize`/`Deserialize` read it as `ProtocolScope.For("billing").GetGenericClassId<T>()` (the default scope keeps emitting `MessageSerializer.GetGenericClassId<T>()`), so a scoped assembly writes the ClassId it registered and the read-side check compares against that value instead of sleeping on 0 — a frame of a different construction of the same declaration is rejected rather than reinterpreted. The "not registered" guidance names the same scope (`ProtocolScope.For("billing").RegisterGenericConstruction at startup`), and the named-scope missing-type message suggests `ProtocolScope.For("billing").RegisterType(...)` — default-scope advice would just repeat the exception.
 
 ### Reusing an instance on receive (`DeserializeInto`)
 

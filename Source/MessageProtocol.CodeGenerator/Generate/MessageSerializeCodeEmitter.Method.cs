@@ -2,6 +2,7 @@ using MessageProtocol.CodeGenerator.Graph;
 using MessageProtocol.CodeGenerator.Metadata;
 using MessageProtocol;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using System.Text;
 
 namespace MessageProtocol.CodeGenerator.Generate
@@ -56,8 +57,9 @@ namespace MessageProtocol.CodeGenerator.Generate
                 return ((byte)(messageId >> 24), (byte)(messageId >> 16), (byte)(messageId >> 8), (byte)messageId);
             }
 
-            public static string EmitSerialize(TypeMetadata typeMeta, string indent, SerializationGraph graph)
+            public static string EmitSerialize(TypeMetadata typeMeta, string indent, SerializationGraph graph, EmitState state)
             {
+                string registrationTarget = RegistrationTarget(state.ProtocolScopeId);
                 var rootModel = graph.RootType;
                 uint id = typeMeta.GetMessageId();
                 var (headerByte, idB1, idB2, idB3) = DecomposeWireId(id);
@@ -81,9 +83,10 @@ namespace MessageProtocol.CodeGenerator.Generate
                 }
                 if (typeMeta.IsGenericWireMessage)
                 {
-                    // 3 bytes of construction class ID after the header — the class ID is looked up in the runtime registry (throws when no construction is declared).
-                    sb.AppendLine($@"{indent}    uint __classId = MessageSerializer.GetGenericClassId<{typeMeta.DeclarationName}>();");
-                    sb.AppendLine($@"{indent}    if (__classId == 0) throw new InvalidOperationException(""This generic construction is not registered for serialization; declare it with [GenericMessage(typeof({typeMeta.DeclarationName}), ClassId = n)] on the declaration or any carrier type, or call MessageSerializer.RegisterGenericConstruction at startup."");");
+                    // 3 bytes of construction class ID after the header — the class ID is looked up in the runtime registry of the scope this assembly registered into (throws when no construction is declared there).
+                    sb.AppendLine($@"{indent}    uint __classId = {registrationTarget}.GetGenericClassId<{typeMeta.DeclarationName}>();");
+                    string notRegisteredMessage = $"This generic construction is not registered for serialization; declare it with [GenericMessage(typeof({typeMeta.DeclarationName}), ClassId = n)] on the declaration or any carrier type, or call {registrationTarget}.RegisterGenericConstruction at startup.";
+                    sb.AppendLine($@"{indent}    if (__classId == 0) throw new InvalidOperationException({SymbolDisplay.FormatLiteral(notRegisteredMessage, quote: true)});");
                     sb.AppendLine($@"{indent}    writer.WriteByte((byte)(__classId >> 16));");
                     sb.AppendLine($@"{indent}    writer.WriteByte((byte)(__classId >> 8));");
                     sb.AppendLine($@"{indent}    writer.WriteByte((byte)__classId);");
@@ -119,8 +122,9 @@ namespace MessageProtocol.CodeGenerator.Generate
                 return sb.ToString();
             }
 
-            public static string EmitDeserialize(TypeMetadata typeMeta, string indent, SerializationGraph graph)
+            public static string EmitDeserialize(TypeMetadata typeMeta, string indent, SerializationGraph graph, EmitState state)
             {
+                string registrationTarget = RegistrationTarget(state.ProtocolScopeId);
                 var rootModel = graph.RootType;
                 string staticHidingModifier = GetStaticHidingModifier(typeMeta);
 
@@ -220,7 +224,7 @@ namespace MessageProtocol.CodeGenerator.Generate
                     sb.AppendLine($@"{indent}    byte __classIdB2 = reader.ReadByte();");
                     sb.AppendLine($@"{indent}    byte __classIdB3 = reader.ReadByte();");
                     sb.AppendLine($@"{indent}    uint __classId = ((uint)__classIdB1 << 16) | ((uint)__classIdB2 << 8) | __classIdB3;");
-                    sb.AppendLine($@"{indent}    uint __expectedClassId = MessageSerializer.GetGenericClassId<{typeMeta.DeclarationName}>();");
+                    sb.AppendLine($@"{indent}    uint __expectedClassId = {registrationTarget}.GetGenericClassId<{typeMeta.DeclarationName}>();");
                     sb.AppendLine($@"{indent}    if (__expectedClassId != 0 && __classId != __expectedClassId)");
                     sb.AppendLine($@"{indent}    {{");
                     sb.AppendLine($@"{indent}        throw new System.IO.InvalidDataException($""Wire construction ClassId 0x{{__classId:X6}} (bytes {{__classIdB1:X2}} {{__classIdB2:X2}} {{__classIdB3:X2}}) does not match the construction registered for {typeName} (expected ClassId 0x{{__expectedClassId:X6}}); the bytes belong to a different construction of the same generic declaration (same MessageId) or are corrupt."");");

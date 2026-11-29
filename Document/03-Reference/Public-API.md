@@ -143,8 +143,8 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 
 - **소유권** — 한 CLR 타입은 정확히 한 스코프에 속한다. 다른 스코프가 같은 타입을 등록하면 `ProtocolScopeMismatchException`(`MSGPROT101`)이고 아무 것도 발행되지 않는다(타입 표·writer/reader 표·id 표·소유 맵 모두 되돌림). 같은 스코프 경쟁에서 진 쪽은 클레임을 해제하지 않는다 — KI-38 claim-first 규약 유지.
 - **교차 스코프 프레임** — 디스패치 키가 없고 같은 wire id 를 가진 **유일한** 다른 스코프가 있으면 `MSGPROT102` 로 거부하고 메시지에 두 프로토콜 이름과 "프레임에는 프로토콜 태그가 없다"는 사실을 적는다. 어느 스코프로 읽을지는 수신 측이 정한다.
-- **자동 등록 예외** — 기본 스코프의 object 경로만 종전 지연 복구(`RegisterType` 재시도)를 유지한다. 이름 있는 스코프의 미등록 타입은 `MSGPROT101`(다른 스코프 소유) 또는 종전 안내 `InvalidOperationException` 이다 — 등록을 임의의 스코프로 옮기지 않는다.
-- **생성기** — `[assembly: MessageProtocolScope("billing")]` 가 있으면 그 어셈블리의 등록 호출이 `ProtocolScope.For("billing").Register…` 로 **호출 지점에 인라인**된다. 모듈 이니셜라이저 간 순서는 CLR 이 보장하지 않으므로, 스코프를 만드는 별도 이니셜라이저에 기대면 등록이 조용히 기본 스코프로 갈 수 있다(`EmitState.ProtocolScopeId` 주석·ADR-0013). 어트리뷰트가 없으면 방출문은 종전과 **바이트 단위로 동일**하다. `RegisterPopulate` 는 타입 고유 캐시라 스코프를 갖지 않는다.
+- **자동 등록 예외** — 기본 스코프의 object 경로만 종전 지연 복구(`RegisterType` 재시도)를 유지한다. 이름 있는 스코프의 미등록 타입은 `MSGPROT101`(다른 스코프 소유) 또는 안내 `InvalidOperationException` 이다 — 등록을 임의의 스코프로 옮기지 않는다. 안내의 등록 호출은 **그 스코프를 지목**한다(`ProtocolScope.For("billing").RegisterType(typeof(X))`); 기본 스코프 안내 문구는 종전 그대로다.
+- **생성기** — `[assembly: MessageProtocolScope("billing")]` 가 있으면 그 어셈블리의 등록 호출이 `ProtocolScope.For("billing").Register…` 로 **호출 지점에 인라인**된다. 모듈 이니셜라이저 간 순서는 CLR 이 보장하지 않으므로, 스코프를 만드는 별도 이니셜라이저에 기대면 등록이 조용히 기본 스코프로 갈 수 있다(`EmitState.ProtocolScopeId` 주석·ADR-0013). **제네릭 구성의 ClassId 조회도 같은 스코프를 쓴다** — `Serialize` 의 쓰기 ClassId 와 `Deserialize` 의 KI-5 기대 ClassId 가 `state.ProtocolScopeId` 로 `ProtocolScope.For(…)` 를 지목하고, 미등록 구성 안내문도 그 스코프의 `RegisterGenericConstruction` 을 지목한다(기본 스코프 방출문은 종전과 바이트 단위로 동일). 어트리뷰트가 없으면 방출문은 종전과 **바이트 단위로 동일**하다. `RegisterPopulate` 는 타입 고유 캐시라 스코프를 갖지 않는다.
 - **지문** — 레이아웃 지문·`WireLayout` 은 스코프와 무관하게 같다(스코프는 와이어에 없으므로 지문도 스코프를 반영하지 않는다).
 
 ## 인스턴스 재사용 (DeserializeInto)
@@ -204,7 +204,7 @@ hex 2A 00 00 00
 | `RegisterType(Type)` | 리플렉션 기반 등록 |
 | `RegisterAssembly(Assembly)` | 그 어셈블리의 생성된 `[ModuleInitializer]` 를 **즉시** 실행해 등록을 발행한다(`RuntimeHelpers.RunModuleConstructor`). 모듈 이니셜라이저는 어셈블리 로드 시점이 아니라 그 어셈블리의 첫 메서드 실행/첫 정적 필드 접근 직전에 지연 실행되므로, `typeof` 로만 핸들러 표를 만드는 **수신 전용 프로세스**는 첫 프레임에서 `KeyNotFoundException`(미등록)을 맞는다 — 시작 시 한 번 호출해 그 경로를 없앤다. 멱등(모듈 이니셜라이저는 최대 1회 실행)이라 이미 실행된 어셈블리에 호출해도 안전하고, 이니셜라이저가 던진 예외(교차 어셈블리 id 충돌 등)는 CLR 이 `TypeInitializationException` 으로 감싸므로 **`InnerException` 에서 원인을 확인**해야 한다(KI-54). netstandard2.1·net6.0 모두 제공(`RuntimeHelpers.RunModuleConstructor(ModuleHandle)` 가 netstandard2.1 API 집합에 포함) |
 | `RegisterGenericConstruction<T>(uint classId)` | 닫힌 제네릭 구성 등록 — (MessageId, ClassId) 런타임 키로 reader 디스패치에 올리고 `GetGenericClassId` 를 발행. 생성기가 구성 캐리어의 `[ModuleInitializer]` 에서 호출하지만 수동 시작 등록도 공개 경로다 |
-| `GetGenericClassId<T>()` | 닫힌 제네릭 구성의 ClassId 조회(미등록 0). 생성된 제네릭 `Serialize` 가 헤더 뒤 3바이트를 채우기 위해, 생성된 제네릭 `Deserialize` 가 **판독한 3바이트를 그 구성의 등록 ClassId 와 대조**하기 위해 호출한다(등록된 값 && 불일치 → `InvalidDataException`; 미등록 0 은 이전 동작 유지 — KI-5 의 제네릭 사각지대) |
+| `GetGenericClassId<T>()` | 닫힌 제네릭 구성의 ClassId 조회(미등록 0). 생성된 제네릭 `Serialize` 가 헤더 뒤 3바이트를 채우기 위해, 생성된 제네릭 `Deserialize` 가 **판독한 3바이트를 그 구성의 등록 ClassId 와 대조**하기 위해 호출한다(등록된 값 && 불일치 → `InvalidDataException`; 미등록 0 은 이전 동작 유지 — KI-5 의 제네릭 사각지대). **스코프 어셈블리의 생성 코드는 `ProtocolScope.For("billing").GetGenericClassId<T>()` 로 그 스코프의 등록을 읽는다**(기본 스코프는 종전과 동일한 `MessageSerializer.GetGenericClassId<T>()`) — 기본 스코프를 읽으면 스코프에 등록된 구성인데도 ClassId 0 이 되어 쓰기는 실패하고 읽기 대조는 휴면한다 |
 | `Serialize<T>(T)` / `Serialize<T>(T, ref writer)` | 선언 타입 `T`의 제네릭 캐시 경로 — 런타임 타입 미참조 |
 | `Serialize(object)` / `SerializeToWriter` | 런타임 타입 dispatch — 다형성(베이스 변수 + 파생 인스턴스) |
 | `SerializePooled<T>` / `SerializePooled(object)` | ArrayPool 기반 결과 (`PooledBuffer`) |

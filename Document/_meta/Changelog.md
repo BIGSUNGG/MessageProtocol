@@ -2,6 +2,20 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-30 (11) (L 기능 · Wave 2 · 리뷰 N1~N6 수정 · 3.5.0)
+
+Wave 2 리뷰(`.crew/reviews/lwave2-MP.md`)가 BLOCK 이었고 이 라운드에서 N1~N6 을 전부 처리했다. 계약·와이어·골든은 그대로이고, 파괴적 변경이 없어 새 ADR 은 만들지 않았다(ADR-0013 을 정정·보강).
+
+- **(N1 필수) 스코프 어셈블리의 제네릭 ClassId 조회가 기본 스코프를 읽던 결함** — 생성된 제네릭 `Serialize`/`Deserialize` 의 ClassId 조회가 `MessageSerializer.GetGenericClassId<T>()`(기본 스코프)로 고정되어 있었다. 결과: `[assembly: MessageProtocolScope]` 어셈블리에서 (a) `[GenericMessage]` 로 등록된 구성인데도 ClassId 가 0 이라 **직렬화가 즉사**하고, (b) 읽기 기대값 0 이라 KI-5 ClassId 대조 게이트가 **휴면**해 같은 선언의 다른 구성 프레임이 조용히 재해석될 수 있었다. 수정: `MessageSerializeCodeEmitter.Method.cs` 의 두 조회를 `{registrationTarget}.GetGenericClassId<…>()` 로 방출하고(`RegistrationTarget(state.ProtocolScopeId)` → `ProtocolScope.For("billing")`), `Define.cs` 두 호출부가 `EmitState` 를 넘긴다. **기본 스코프 방출문은 바이트 단위로 동일**하다(`MessageSerializer.GetGenericClassId<…>()` 그대로).
+- **(N6) 미등록 안내가 스코프를 지목** — 이름 있는 스코프에서 미등록 구성은 `ProtocolScope.For("billing").RegisterGenericConstruction` 을, 미등록 타입은 `ProtocolScope.For("billing").RegisterType(typeof(X))` 을 안내한다(각각 생성기 방출문·`MessageSerializer.Serialize.cs` 의 `GetWriterInvoker`). 종전 문면은 기본 스코프를 지목해 안내를 따르면 같은 예외를 다시 만났다. 기본 스코프 문구는 불변.
+- **(N2) ADR-0013 §6 의 허구 API 표 정정** — 존재하지 않는 `MessageCatalog.Snapshot(ProtocolProtocolId)` 오버로드 행을 지웠다. 실제 표면은 `Snapshot()`, `Snapshot(ProtocolScope)`, `Verify(expected)`, `Verify(expected, ProtocolScope)`, `ProtocolIds()` 뿐이다(`MessageCatalog.cs`).
+- **(N3) 클레임 해제 프로브가 실제로 관측하게 강화** — 종전 재시도 테스트는 **같은 스코프**에서 재시도해 누수를 볼 수 없었다(`ClaimTypeOwnership` 이 "이 스코프 소유" 를 성공으로 처리). 신규 `a_failed_registration_releases_the_type_claim_for_another_scope` 가 첫 스코프에서 등록을 실패시키고 **두 번째 스코프**에서 같은 타입을 등록해 소유권·디코드를 확인한다. 되돌림 프로브 측정: 등록 실패 경로에서 `ReleaseTypeOwnership` 을 빼면 이 테스트만 실패한다(종전 구문을 "해제하지 않으면 `MSGPROT101` 로 실패" 로 서술한 ADR·보고 문장은 사실이 아니므로 ADR 검증 절에서 정정).
+- **(N4) 미커버 분기 3개 고정** — ① 같은 wire id 를 **두 스코프가 함께 소유**할 때는 "유일한 다른 소유자" 가드가 기능하지 않아 `KeyNotFoundException` 으로 남는다(추측 금지 계약 유지, `an_id_owned_by_two_other_scopes_is_unknown_rather_than_a_guess`; 가드를 첫 소유자 반환으로 넓히면 이 테스트가 실패한다), ② 이름 있는 스코프의 미등록 타입 안내 분기(`an_unregistered_type_names_a_registration_call_on_the_scope_it_will_be_used_in`), ③ 스코프 위임 표면 `SerializePooled`/`SerializeToWriter`/`DeserializeExact`/`DeserializeFromReader`/`RegisterType(Type)`/`RegisterHasIdMessage<T>()`/`RegisterNonIdMessage<T>()` 리플렉션 경로(`the_scope_delegated_entry_points_route_into_the_scope`, `the_reflection_registration_overloads_publish_into_their_own_scope`).
+- **(N5) 위생** — `.gitignore` 에 `.crew/state/`·`.crew/audit/prune.jsonl` 추가(감사 보고서·리뷰는 계속 추적)로 "git status clean" 주장이 실제로 성립하게 했다. `README.md` 버전 표기 3.2.1→3.5.0 및 스코프 예제의 잔재 주석(`(alpha's type)`) 정리, `Packages.md` 버전 2곳 3.2.1→3.5.0.
+- **문서** — ADR-0013(§5 제네릭 ClassId 조회·§6 표·Consequences 의 `object` 멤버 기본 스코프 디스패치 한계 명시·검증 절 재작성), `Feature-Spec` F16(제네릭 ClassId 행·검증 17건/499), `Public-API`(`GetGenericClassId`·생성기·자동 등록 예외 문면), README 스코프 절, `skills/messageprotocol/SKILL.md`, 본 Changelog.
+- **알려진 한계(미해결, 후속)** — `object`/타입 매개변수 `T` 멤버를 가진 메시지의 생성 코드는 멤버 디스패치를 여전히 기본 스코프로 방출한다(`MessageSerializeCodeEmitter.Member.cs:442`, `:462`). 리뷰 N1~N6 범위 밖이라 고치지 않았고 ADR-0013 Consequences 에 기록했다.
+- **검증** — `MessageProtocol.sln` `-c Release --no-incremental` 빌드 경고 0·오류 0, `MessageProtocol.Tests` net8.0/net9.0 각각 **499 통과·실패 0·건너뜀 0**(ProtocolScopeTests 9→17), 골든 카탈로그 기존 행 무변경. 되돌림 프로브 4건(제네릭 ClassId 조회·클레임 해제·다중 소유 가드·안내 문구)각 해당 테스트만 실패시킨다.
+
 ## 2026-11-30 (10) (L 기능 · Wave 2 · MP-F10 · 3.5.0)
 
 - **다중 프로토콜 스코프(MP-F10, [ADR-0013](../05-Decisions/ADR-0013-multi-protocol-scopes.md))** — 한 프로세스에서 서로 다른 프로토콜이 각자의 MessageId 공간을 쓴다. `ProtocolScope` 가 등록·디스패치 테이블 7개(등록 타입·id→타입·ClassId·writer·reader·제네릭 reader·제네릭 id)를 소유하고, `MessageSerializer` 의 모든 static API 는 `ProtocolScope.Default` 로 위임하는 얇은 전달자로 바뀌었다 — 구현은 한 벌이고 시그니처·문서 주석·제네릭 핫 패스(`SerializerCache<T>` 만 읽음)는 그대로다. 신규 공개 표면: `MessageProtocolId`(값 동등성 class), `ProtocolScope.Default`/`For(string|MessageProtocolId)`, `scope` 인스턴스 등록·직렬화·역직렬화·조회 메서드, `[assembly: MessageProtocolScope("billing")]`, `ProtocolScopeMismatchException`(`DiagnosticCode`).

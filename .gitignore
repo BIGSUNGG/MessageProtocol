@@ -416,6 +416,9 @@ generated-out/
 .pi-glla/
 .pi-subagents/
 .obsidian/workspace.json
+# crew/orca 런타임 상태 (감사 보고서·리뷰 .crew/audit/**·.crew/reviews/** 는 추적)
+.crew/state/
+.crew/audit/prune.jsonl
 
 /.pi/teams/state/
 /.pi/teams/cache/
