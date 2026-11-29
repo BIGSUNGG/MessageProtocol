@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Linq;
 using System.Reflection;
@@ -381,7 +381,9 @@ namespace MessageProtocol.Serialize
                 SerializerCache<T>.Deserialize = deserialize;
                 SerializerCache<T>.SerializeBytes = serializeBytes;
                 SerializerCache<T>.DeserializeBytes = deserializeBytes;
-                SerializerCache<T>.Populate = populate;
+                // RegisterPopulate may have run before this registration (triggering the cctor without a populate method);
+                // a null prefill must not wipe the delegate it planted (MP-ARCH-006).
+                SerializerCache<T>.Populate = populate ?? SerializerCache<T>.Populate;
                 SerializerCache<T>.MessageId = messageId;
                 SerializerCache<T>.HasId = hasId;
                 SerializerCache<T>.Serialize = serialize;

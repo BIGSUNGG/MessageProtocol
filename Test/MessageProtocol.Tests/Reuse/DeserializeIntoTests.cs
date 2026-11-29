@@ -1,11 +1,75 @@
 using System;
 using System.Collections.Generic;
+using MessageProtocol;
 using MessageProtocol.Serialize;
 using MessageProtocol.Tests.Fixtures;
 using Xunit;
 
 namespace MessageProtocol.Tests.Reuse
 {
+    /// <summary>
+    /// Delegate-only hand-written message: no static <c>Serialize</c>/<c>Deserialize</c>, so reaching the cache through
+    /// <c>RegisterPopulate</c> cannot prefill it — the ordering regression fixture for MP-ARCH-006.
+    /// </summary>
+    public sealed class PopulateRegisteredFirstMessage : IHasIdMessageSerializable<PopulateRegisteredFirstMessage>
+    {
+        public int Value { get; set; }
+
+        public static uint MessageId => MessageWireFormat.ComposeMessageId(
+            MessageFlag.Standalone, (byte)MessageCategory.Category3, 221);
+
+        public static void Write(PopulateRegisteredFirstMessage message, ref MessageBufferWriter writer)
+        {
+            writer.WriteByte((byte)(MessageId >> 24));
+            writer.WriteByte((byte)(MessageId >> 16));
+            writer.WriteByte((byte)(MessageId >> 8));
+            writer.WriteByte((byte)MessageId);
+            writer.WriteInt32(message.Value);
+        }
+
+        public static PopulateRegisteredFirstMessage Read(ref MessageBufferReader reader)
+        {
+            reader.Skip(MessageWireFormat.IdHeaderSize);
+            return new PopulateRegisteredFirstMessage { Value = reader.ReadInt32() };
+        }
+
+        public static void Populate(ref MessageBufferReader reader, PopulateRegisteredFirstMessage target)
+        {
+            reader.Skip(MessageWireFormat.IdHeaderSize);
+            target.Value = reader.ReadInt32();
+        }
+    }
+
+    /// <summary>Same hand-written shape as <see cref="PopulateRegisteredFirstMessage"/>, separate type for the reverse order.</summary>
+    public sealed class DelegatesRegisteredFirstMessage : IHasIdMessageSerializable<DelegatesRegisteredFirstMessage>
+    {
+        public int Value { get; set; }
+
+        public static uint MessageId => MessageWireFormat.ComposeMessageId(
+            MessageFlag.Standalone, (byte)MessageCategory.Category3, 222);
+
+        public static void Write(DelegatesRegisteredFirstMessage message, ref MessageBufferWriter writer)
+        {
+            writer.WriteByte((byte)(MessageId >> 24));
+            writer.WriteByte((byte)(MessageId >> 16));
+            writer.WriteByte((byte)(MessageId >> 8));
+            writer.WriteByte((byte)MessageId);
+            writer.WriteInt32(message.Value);
+        }
+
+        public static DelegatesRegisteredFirstMessage Read(ref MessageBufferReader reader)
+        {
+            reader.Skip(MessageWireFormat.IdHeaderSize);
+            return new DelegatesRegisteredFirstMessage { Value = reader.ReadInt32() };
+        }
+
+        public static void Populate(ref MessageBufferReader reader, DelegatesRegisteredFirstMessage target)
+        {
+            reader.Skip(MessageWireFormat.IdHeaderSize);
+            target.Value = reader.ReadInt32();
+        }
+    }
+
     /// <summary>
     /// F02 — <see cref="MessageSerializer.DeserializeInto{T}(MessageBufferReader, T)"/> / <see cref="MessageSerializer.TryDeserializeInto{T}"/>.
     /// The contract under test (Feature-Spec F12): complete overwrite, no leftovers from the previous payload; List
@@ -209,6 +273,42 @@ namespace MessageProtocol.Tests.Reuse
                     static (ref MessageBufferReader reader, ManualRuntimeMessage target) => { }));
 
             Assert.Contains("already registered a different populate delegate", exception.Message);
+        }
+
+        [Fact]
+        public void RegisterPopulate_Before_Delegate_Registration_Keeps_The_Registered_Populate()
+        {
+            // MP-ARCH-006: RegisterPopulate runs first and triggers the cache's static constructor without a populate
+            // method, so the later delegate registration's prefill recovery block must not overwrite the delegate with null.
+            MessageSerializer.RegisterPopulate<PopulateRegisteredFirstMessage>(PopulateRegisteredFirstMessage.Populate);
+            MessageSerializer.RegisterHasIdMessage<PopulateRegisteredFirstMessage>(
+                PopulateRegisteredFirstMessage.Write,
+                PopulateRegisteredFirstMessage.Read,
+                PopulateRegisteredFirstMessage.MessageId);
+
+            byte[] frame = MessageSerializer.Serialize(new PopulateRegisteredFirstMessage { Value = 7 });
+            var target = new PopulateRegisteredFirstMessage();
+
+            new MessageBufferReader(frame).DeserializeInto(target);
+
+            Assert.Equal(7, target.Value);
+        }
+
+        [Fact]
+        public void Delegate_Registration_Before_RegisterPopulate_Keeps_The_Registered_Populate()
+        {
+            MessageSerializer.RegisterHasIdMessage<DelegatesRegisteredFirstMessage>(
+                DelegatesRegisteredFirstMessage.Write,
+                DelegatesRegisteredFirstMessage.Read,
+                DelegatesRegisteredFirstMessage.MessageId);
+            MessageSerializer.RegisterPopulate<DelegatesRegisteredFirstMessage>(DelegatesRegisteredFirstMessage.Populate);
+
+            byte[] frame = MessageSerializer.Serialize(new DelegatesRegisteredFirstMessage { Value = 7 });
+            var target = new DelegatesRegisteredFirstMessage();
+
+            new MessageBufferReader(frame).DeserializeInto(target);
+
+            Assert.Equal(7, target.Value);
         }
 
         [Fact]
