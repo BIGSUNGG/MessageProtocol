@@ -172,7 +172,6 @@ namespace MessageProtocol.Serialize
             bool classIdRecorded = false;
             bool writerRegistered = false;
             bool readerRegistered = false;
-            bool definitionRegistered = false;
             try
             {
                 // Publication order: classId → writer → reader. The generated write path reads GetGenericClassId<T>;
@@ -184,8 +183,12 @@ namespace MessageProtocol.Serialize
 
                 // The open declaration is the declared contract row for a generic message (ADR-0010 §6): every closed
                 // construction shares its MessageId, so the row is added once (TryAdd) and carries ClassId 0.
+                // The row belongs to the declaration, not to this call: a failure below must leave it in place, because
+                // another construction of the same declaration may already have published it and read it at dispatch time.
+                // Two different generic declarations sharing a MessageId therefore collapse to whichever registers first
+                // (module-initializer order) and the generator does not diagnose that shape — see ADR-0010 §6.
                 Type definitionType = typeof(T).IsGenericType ? typeof(T).GetGenericTypeDefinition() : typeof(T);
-                definitionRegistered = _registeredMessageIds.TryAdd(messageId, definitionType);
+                _registeredMessageIds.TryAdd(messageId, definitionType);
 
                 RegisterWriterInvoker(typeof(T), static (object m, ref MessageBufferWriter w) => Serialize((T)m, ref w));
                 writerRegistered = true;
@@ -198,7 +201,6 @@ namespace MessageProtocol.Serialize
             {
                 if (readerRegistered) TryRemoveGenericReaderInvoker(messageId, classId);
                 if (writerRegistered) TryRemoveWriterInvoker(typeof(T));
-                if (definitionRegistered) _registeredMessageIds.TryRemove(messageId, out _);
                 if (classIdRecorded) _genericClassIds.TryRemove(typeof(T), out _);
                 _registeredTypes.TryRemove(typeof(T), out _);
                 throw;
