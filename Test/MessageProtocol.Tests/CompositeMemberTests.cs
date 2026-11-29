@@ -222,6 +222,41 @@ public class CompositeMemberTests
     }
 
     [Fact]
+    public void null_reference_key_in_a_dictionary_frame_is_rejected()
+    {
+        // The entry's lower bound is 4 (string length prefix) + 4 (int value); pad past it so the residual-buffer guard
+        // passes and the key-null guard (MessageSerializeCodeEmitter.Member.Composite.cs:177 -> :349) rejects the frame.
+        // Without that guard the assignment throws ArgumentNullException instead (NOTE N2).
+        var writer = MessageBufferWriter.Create();
+        WriteHeader(ref writer, StringKeyMessage.MessageId);
+        writer.WriteInt32(1);
+        writer.WriteInt32(-1); // null key
+        writer.WriteInt32(0);  // padding past the minimum entry size
+        writer.WriteInt32(0);
+        byte[] frame = writer.ToArray();
+
+        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<StringKeyMessage>(frame));
+        Assert.Contains("Dictionary key is null", ex.Message);
+    }
+
+    [Fact]
+    public void null_nullable_key_in_a_dictionary_frame_is_rejected()
+    {
+        // Lower bound: 1 (nullable tag) + 4 (int) + 4 (int value). One null tag then padding to 9 remaining bytes.
+        var writer = MessageBufferWriter.Create();
+        WriteHeader(ref writer, NullableKeyMessage.MessageId);
+        writer.WriteInt32(1);
+        writer.WriteByte(0);  // null key tag
+        writer.WriteInt32(0);
+        writer.WriteInt32(0);
+        writer.WriteByte(0);
+        byte[] frame = writer.ToArray();
+
+        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<NullableKeyMessage>(frame));
+        Assert.Contains("Dictionary key is null", ex.Message);
+    }
+
+    [Fact]
     public void keys_that_compare_equal_fail_serialization()
     {
         var msg = new AmbiguousKeyMessage

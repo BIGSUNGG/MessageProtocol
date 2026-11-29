@@ -252,7 +252,7 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | 지원 컨테이너 | **구체** `Dictionary<,>`·`HashSet<>`·`Nullable<T>` 만. `IDictionary<,>`·`ISet<>`·`SortedDictionary<,>`·사용자 컬렉션은 종전대로 `MSGPROT006` |
 | 개수 상한 | `MessageBufferReader.DefaultMaxCollectionLength = 1_000_000`. 새 컬렉션 경로는 `ReadCollectionLength()` 로 접두사를 읽어 **할당 전에** 초과를 `InvalidDataException` 으로 거부. 리더 단위 조정: `new MessageBufferReader(buffer, maxNestingDepth, maxCollectionLength)` · `MaxCollectionLength`. 기존 `T[]`·`List<T>` 경로는 종전 남은-버퍼 대조만 유지(**동작 불변**) |
 | 남은 버퍼 대조 | `count × (키 최소 + 값 최소) > Remaining` → `EndOfStreamException`. 합이 0 이면 컴파일 타임 `MSGPROT021` |
-| 참조 키 null | 읽기에서 `InvalidDataException` |
+| 참조·널러블 키 null | 읽기에서 `InvalidDataException` (값 타입 널러블 키는 태그 `0`) |
 | 깊이 가드 | dictionary/set value 로 자기 자신을 참조하는 struct 는 기존 중첩 깊이 가드가 감싼다(200단계 사슬 → `InvalidOperationException`, 스택 오버플로 없음) |
 | 지문 | 컬렉션형 토큰 `dictionary`/`set`/`nullable`, 제네릭 인자 = dictionary `키+값`·set 요소·nullable underlying. 기존 지문 불변(이 타입들은 3.3.x 에서 MSGPROT006 이라 지문에 없었다) |
 | 버전 | **3.4.0 (minor)** — 기존에 컴파일되던 메시지의 바이트·지문이 전부 불변 |

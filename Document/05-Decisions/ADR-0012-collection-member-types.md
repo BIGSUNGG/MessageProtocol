@@ -55,7 +55,7 @@ Accepted (2026-11-29) — 구현 MP-F08, 버전 3.4.0 (minor)
    - 기존 `T[]`·`List<T>` 경로의 동작은 **바꾸지 않았다**(남은 버퍼 대조만 유지). 개수 상한을 그쪽에도 소급하면 3.4.0 이 기존에 성공하던 큰 컬렉션 프레임을 거부하게 되어 파괴적 변경이 되기 때문이다. 새 타입은 새 표면이므로 상한을 처음부터 계약으로 못박는다.
 2. **남은 버퍼 대조** — `count × (키 최소 와이어 + 값 최소 와이어) > Remaining` 이면 `EndOfStreamException`. 최소 크기 계산은 기존 `GetMinimumElementWireSize` 를 재사용하며, dictionary/set 은 4(길이 접두사), `T?` 는 `1 + T`, `[VarInt]` 멤버는 1 로 계산한다(하한이어야 하므로).
 3. **0바이트 엔트리 거부** — 키·값(또는 요소)의 최소 와이어 합이 0 이면 위 대조가 성립하지 않으므로 컴파일 타임 `MSGPROT021`(Error).
-4. **참조 키의 null 거부** — 참조 타입 키를 읽어 `null` 이면 `InvalidDataException`(dictionary 는 null 키를 허용하지 않는다).
+4. **참조·널러블 키의 null 거부** — 참조 타입 키를 읽어 `null` 이거나 값 타입 널러블 키의 태그가 `0`(`HasValue == false`)이면 `InvalidDataException`(dictionary 는 null 키를 허용하지 않는다). 이 두 경우 모두 런타임 `ArgumentNullException` 이 아니라 손상 프레임 예외로 분류한다.
 5. **깊이 가드** — dictionary/set value 로 자기 자신을 참조하는 값 타입(struct)은 기존 중첩 깊이 가드(`EnterNestedObject`/`LeaveNestedObject`)가 감싼다. 200단계 사슬은 `InvalidOperationException` 으로 실패하고 스택 오버플로로 죽지 않는다.
 
 ### 5. 계약 노출

@@ -74,6 +74,17 @@ public partial class SetOnlyMessage
     public HashSet<int>? Values { get; set; }
 }
 
+// Nullable key: a 0 tag is legal wire content, but a dictionary key may not be null (ADR-0012 §4.4).
+// Dictionary<TKey,TValue> constrains TKey to notnull, so the fixture itself is a CS8714 warning; the generator accepts the
+// shape and this test pins the read-side rejection of a null key from a corrupt frame, so the warning is suppressed here.
+#pragma warning disable CS8714
+[Message(MessageKind.Standalone, 181)]
+public partial class NullableKeyMessage
+{
+    public Dictionary<int?, int>? Map { get; set; }
+}
+#pragma warning restore CS8714
+
 // [MessageIgnore] must keep excluding the new member shapes, and [MessageInclude] must keep pulling a private one in.
 [Message(MessageKind.Standalone, 176)]
 public partial class CompositeIgnoreMessage
