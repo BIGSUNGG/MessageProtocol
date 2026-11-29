@@ -141,6 +141,53 @@ public sealed class LayoutFingerprintTests
         Assert.NotEqual(Fingerprint(withInt), Fingerprint(withLong));
     }
 
+    [Fact]
+    public void construction_class_id_renumbering_alters_the_fingerprint()
+    {
+        // Same payload layout, same MessageId — only construction ClassIds move. ClassId is the second half of the
+        // (MessageId, ClassId) routing key, so the declaration must look drifted even though no wire byte changed
+        // (MP-ARCH-008). A construction may be declared from another carrier type, so both shapes are covered: the
+        // declaration's own attribute and a separate carrier's attribute.
+        string classIdOne = Fingerprint("""
+            [Message(MessageKind.Standalone, 5000)]
+            [GenericMessage(typeof(Envelope<int>), ClassId = 1)]
+            public partial class Envelope<T>
+            {
+                public T? Value { get; set; }
+            }
+
+            [GenericMessage(typeof(Envelope<string>), ClassId = 3)]
+            static class Carrier { }
+            """);
+
+        string declarationRenumbered = Fingerprint("""
+            [Message(MessageKind.Standalone, 5000)]
+            [GenericMessage(typeof(Envelope<int>), ClassId = 7)]
+            public partial class Envelope<T>
+            {
+                public T? Value { get; set; }
+            }
+
+            [GenericMessage(typeof(Envelope<string>), ClassId = 3)]
+            static class Carrier { }
+            """);
+
+        string carrierRenumbered = Fingerprint("""
+            [Message(MessageKind.Standalone, 5000)]
+            [GenericMessage(typeof(Envelope<int>), ClassId = 1)]
+            public partial class Envelope<T>
+            {
+                public T? Value { get; set; }
+            }
+
+            [GenericMessage(typeof(Envelope<string>), ClassId = 9)]
+            static class Carrier { }
+            """);
+
+        Assert.NotEqual(classIdOne, declarationRenumbered);
+        Assert.NotEqual(classIdOne, carrierRenumbered);
+    }
+
     static string Fingerprint(string source)
     {
         var compilation = CreateCompilation(Header + source + Footer);

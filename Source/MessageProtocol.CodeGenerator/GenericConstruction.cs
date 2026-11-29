@@ -255,6 +255,10 @@ namespace MessageProtocol.CodeGenerator
                     && TryGetRegisteredGenericWireMessageId(construction.OriginalDefinition, attributeReferences, out uint genericWireId))
                 {
                     conflicts.AddRuntimeKeyOwner((genericWireId, classId), construction.OriginalDefinition);
+                    // The declaration's ClassId set is part of its layout fingerprint (MP-ARCH-008): a renumbered
+                    // ClassId keeps every payload byte identical but changes the (MessageId, ClassId) routing key.
+                    // Only registered shapes count — the same gate as the runtime-key check above.
+                    conflicts.AddConstructionClassId(construction.OriginalDefinition, classId);
                 }
             }
         }
@@ -464,6 +468,9 @@ namespace MessageProtocol.CodeGenerator
         /// <summary>Assembled generic runtime key (MessageId, ClassId) → generic declarations using that key (registered shapes only).</summary>
         readonly Dictionary<(uint MessageId, uint ClassId), List<INamedTypeSymbol>> _genericRuntimeKeyOwners = new();
 
+        /// <summary>Generic declaration → ClassIds declared for it by any carrier, ascending (registered shapes only).</summary>
+        readonly Dictionary<INamedTypeSymbol, SortedSet<uint>> _constructionClassIds = new(SymbolEqualityComparer.Default);
+
         internal void AddDuplicateConstruction(INamedTypeSymbol construction) => _duplicateConstructions.Add(construction);
         internal void AddCollidedId((INamedTypeSymbol Declaration, uint ClassId) key) => _collidedIds.Add(key);
 
@@ -475,6 +482,24 @@ namespace MessageProtocol.CodeGenerator
                 _messageIdOwners[messageId] = owners;
             }
             owners.Add(type);
+        }
+
+        internal void AddConstructionClassId(INamedTypeSymbol declaration, uint classId)
+        {
+            if (!_constructionClassIds.TryGetValue(declaration, out var classIds))
+            {
+                classIds = new SortedSet<uint>();
+                _constructionClassIds[declaration] = classIds;
+            }
+            classIds.Add(classId);
+        }
+
+        /// <summary>ClassIds of the constructions registered against <paramref name="declaration"/> in ascending order; empty when none.</summary>
+        public IReadOnlyList<uint> GetConstructionClassIds(INamedTypeSymbol declaration)
+        {
+            return _constructionClassIds.TryGetValue(declaration, out var classIds)
+                ? new List<uint>(classIds)
+                : Array.Empty<uint>();
         }
 
         /// <summary>Ignores duplicate additions of the same declaration (the per-key owner list behaves like a set).</summary>

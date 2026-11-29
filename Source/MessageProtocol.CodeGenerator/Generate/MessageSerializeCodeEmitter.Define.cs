@@ -11,7 +11,7 @@ namespace MessageProtocol.CodeGenerator.Generate
         /// <summary>Partial type declaration + base types/interfaces + static member placement.</summary>
         internal static class Define
         {
-            public static string Emit(TypeMetadata typeMeta, SerializationGraph serializationGraph, AttributeReferences attributeReferences, EmitState state, IAssemblySymbol? consumerAssembly)
+            public static string Emit(TypeMetadata typeMeta, SerializationGraph serializationGraph, AttributeReferences attributeReferences, EmitState state, IAssemblySymbol? consumerAssembly, ConstructionConflicts? conflicts)
             {
                 var sb = new StringBuilder();
                 string indent = GetTypeIndent(typeMeta);
@@ -35,7 +35,7 @@ namespace MessageProtocol.CodeGenerator.Generate
             // Wire-layout fingerprint (ADR-0010): a build-time constant the runtime catalog can compare without the source.
             // Shares the derived-type `new` rule with MessageId — a base message type emits the same const, and hiding it
             // without `new` is CS0108 inside generated code.
-            sb.AppendLine($"{declarationIndent}    public {staticHidingModifier}const string LayoutFingerprint = \"{LayoutFingerprint.Compute(typeMeta, serializationGraph)}\";");
+            sb.AppendLine($"{declarationIndent}    public {staticHidingModifier}const string LayoutFingerprint = \"{LayoutFingerprint.Compute(typeMeta, serializationGraph, conflicts)}\";");
             if (typeMeta.CanUseModuleInitializer)
             {
                 sb.AppendLine($"{declarationIndent}    {Method.EmitOnModuleInitialize(typeMeta, indent + "     ", consumerAssembly, serializationGraph)}");

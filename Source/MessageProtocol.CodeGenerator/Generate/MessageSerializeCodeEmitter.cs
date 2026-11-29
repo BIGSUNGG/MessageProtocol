@@ -22,14 +22,15 @@ namespace MessageProtocol.CodeGenerator.Generate
             bool hasSetCount,
             IAssemblySymbol consumerAssembly,
             out string? code,
-            out ImmutableArray<UnsupportedMemberInfo> unsupportedMembers)
+            out ImmutableArray<UnsupportedMemberInfo> unsupportedMembers,
+            ConstructionConflicts? conflicts = null)
         {
             var state = new EmitState(hasAsSpan, hasSetCount);
             var serializationGraph = SerializationGraph.Create(typeMeta, attributeReferences);
             var sb = new StringBuilder();
 
             sb.Append(Header.Emit(typeMeta, out bool hasNamespace));
-            sb.Append(Define.Emit(typeMeta, serializationGraph, attributeReferences, state, consumerAssembly));
+            sb.Append(Define.Emit(typeMeta, serializationGraph, attributeReferences, state, consumerAssembly, conflicts));
 
             if (hasNamespace)
             {

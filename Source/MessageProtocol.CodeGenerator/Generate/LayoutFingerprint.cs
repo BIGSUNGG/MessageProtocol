@@ -12,10 +12,12 @@ namespace MessageProtocol.CodeGenerator.Generate
     /// can compare two builds of the same message contract without shipping the source.
     /// <para>
     /// Canonical string: one section per type, sections separated by <c>#</c>. A section is
-    /// <c>종류|이름:타입:컬렉션형:제네릭인자;…</c> — the declaration kind, then every wire member in payload order
-    /// (base chain first, declaration order within a type). The root type's section comes first, followed by each
-    /// reachable nested type in ascending type-name order, so a nested member change also changes the root
-    /// fingerprint (nested payload bytes belong to the root frame).
+    /// <c>종류|타입:컬렉션형:제네릭인자;…</c> — the declaration kind, then every wire member in payload order
+    /// (base chain first, declaration order within a type). A generic declaration's root section also carries
+    /// <c>|constructions:1,2,3</c> — the ClassIds of the constructions registered against it — because the ClassId half
+    /// of the runtime routing key is not a payload byte but is still a contract. The root type's section comes first,
+    /// followed by each reachable nested type in ascending type-name order, so a nested member change also changes the
+    /// root fingerprint (nested payload bytes belong to the root frame).
     /// </para>
     /// </summary>
     internal static class LayoutFingerprint
@@ -32,10 +34,10 @@ namespace MessageProtocol.CodeGenerator.Generate
             miscellaneousOptions: SymbolDisplayMiscellaneousOptions.UseSpecialTypes |
                                   SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers);
 
-        public static string Compute(TypeMetadata rootType, SerializationGraph graph)
+        public static string Compute(TypeMetadata rootType, SerializationGraph graph, ConstructionConflicts? conflicts = null)
         {
             var canonical = new StringBuilder();
-            AppendSection(canonical, rootType, isRoot: true);
+            AppendSection(canonical, rootType, isRoot: true, conflicts);
 
             foreach (var model in graph.ReachableTypes)
             {
@@ -60,7 +62,7 @@ namespace MessageProtocol.CodeGenerator.Generate
             }
         }
 
-        static void AppendSection(StringBuilder sb, TypeMetadata typeMeta, bool isRoot)
+        static void AppendSection(StringBuilder sb, TypeMetadata typeMeta, bool isRoot, ConstructionConflicts? conflicts = null)
         {
             if (!isRoot)
             {
@@ -69,6 +71,22 @@ namespace MessageProtocol.CodeGenerator.Generate
             }
 
             sb.Append(TypeDeclarationKindHelper.GetDeclarationKeyword(typeMeta.DeclarationKind));
+
+            var constructionClassIds = conflicts?.GetConstructionClassIds(typeMeta.Symbol);
+            if (constructionClassIds != null && constructionClassIds.Count > 0)
+            {
+                // ClassId is the second half of the (MessageId, ClassId) routing key: renumbering a construction keeps
+                // every payload byte identical yet stops the peer's frames from being delivered (MP-ARCH-008).
+                sb.Append("|constructions:");
+                for (int i = 0; i < constructionClassIds.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        sb.Append(',');
+                    }
+                    sb.Append(constructionClassIds[i]);
+                }
+            }
 
             bool first = true;
             foreach (var member in TypeMetadata.GetWireMembers(typeMeta))

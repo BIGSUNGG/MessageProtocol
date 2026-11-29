@@ -233,7 +233,7 @@ namespace MessageProtocol.CodeGenerator
             var collectionsMarshalType = compilation.GetTypeByMetadataName("System.Runtime.InteropServices.CollectionsMarshal");
             bool hasAsSpan = collectionsMarshalType != null;
             bool hasSetCount = collectionsMarshalType?.GetMembers("SetCount").Length > 0;
-            if (!MessageSerializeCodeEmitter.TryEmit(typeMeta, attributeReferences, hasAsSpan, hasSetCount, compilation.Assembly, out string? serializeCode, out var unsupportedMembers))
+            if (!MessageSerializeCodeEmitter.TryEmit(typeMeta, attributeReferences, hasAsSpan, hasSetCount, compilation.Assembly, out string? serializeCode, out var unsupportedMembers, conflicts))
             {
                 foreach (var unsupported in unsupportedMembers)
                 {
