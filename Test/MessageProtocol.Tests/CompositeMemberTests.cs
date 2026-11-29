@@ -193,6 +193,35 @@ public class CompositeMemberTests
     }
 
     [Fact]
+    public void dictionary_length_prefix_beyond_the_remaining_buffer_is_rejected_before_allocating()
+    {
+        // 999_999 entries × (int key + int value) cannot fit in the zero bytes that follow, so the length prefix itself is
+        // corrupt. The guard (MessageSerializeCodeEmitter.Member.Composite.cs:186) must reject it before materializing the
+        // dictionary; without the guard the reader throws while reading the first key instead (NOTE N1).
+        var writer = MessageBufferWriter.Create();
+        WriteHeader(ref writer, DictionaryOnlyMessage.MessageId);
+        writer.WriteInt32(999_999);
+        byte[] frame = writer.ToArray();
+
+        var ex = Assert.Throws<EndOfStreamException>(() =>
+            MessageSerializer.Deserialize<DictionaryOnlyMessage>(frame));
+        Assert.Contains("Collection length prefix exceeds the remaining buffer", ex.Message);
+    }
+
+    [Fact]
+    public void set_length_prefix_beyond_the_remaining_buffer_is_rejected_before_allocating()
+    {
+        var writer = MessageBufferWriter.Create();
+        WriteHeader(ref writer, SetOnlyMessage.MessageId);
+        writer.WriteInt32(999_999);
+        byte[] frame = writer.ToArray();
+
+        var ex = Assert.Throws<EndOfStreamException>(() =>
+            MessageSerializer.Deserialize<SetOnlyMessage>(frame));
+        Assert.Contains("Collection length prefix exceeds the remaining buffer", ex.Message);
+    }
+
+    [Fact]
     public void keys_that_compare_equal_fail_serialization()
     {
         var msg = new AmbiguousKeyMessage

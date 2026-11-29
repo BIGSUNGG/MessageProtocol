@@ -66,6 +66,14 @@ public partial class DictionaryOnlyMessage
     public Dictionary<int, int>? Map { get; set; }
 }
 
+// Set-only root for the residual-buffer guard test: the mixed fixture would need four null members first, which couples
+// the corruption test to the declaration order.
+[Message(MessageKind.Standalone, 180)]
+public partial class SetOnlyMessage
+{
+    public HashSet<int>? Values { get; set; }
+}
+
 // [MessageIgnore] must keep excluding the new member shapes, and [MessageInclude] must keep pulling a private one in.
 [Message(MessageKind.Standalone, 176)]
 public partial class CompositeIgnoreMessage
