@@ -70,6 +70,12 @@ namespace MessageProtocol.Tests.Reuse
         }
     }
 
+    /// <summary>Hand-written type whose registered populate delegate throws <see cref="ArgumentException"/> (MP-ARCH-010 fixture).</summary>
+    public sealed class ThrowingPopulateMessage
+    {
+        public int Value { get; set; }
+    }
+
     /// <summary>
     /// F02 — <see cref="MessageSerializer.DeserializeInto{T}(MessageBufferReader, T)"/> / <see cref="MessageSerializer.TryDeserializeInto{T}"/>.
     /// The contract under test (Feature-Spec F12): complete overwrite, no leftovers from the previous payload; List
@@ -247,6 +253,31 @@ namespace MessageProtocol.Tests.Reuse
                 var standaloneReader = new MessageBufferReader(payload);
                 MessageSerializer.TryDeserializeInto(ref standaloneReader, missingPopulate, out _);
             });
+        }
+
+        [Fact]
+        public void TryDeserializeInto_Reports_A_Throwing_Populate_Delegate_As_A_Configuration_Error()
+        {
+            // A hand-written delegate that throws ArgumentException used to be swallowed by IsFrameRejection, so a valid
+            // frame was reported as "rejected" and silently dropped (MP-ARCH-010). It is a receiver defect: throw, with the
+            // delegate as the reason, exactly like a missing populate method.
+            MessageSerializer.RegisterPopulate<ThrowingPopulateMessage>(
+                static (ref MessageBufferReader reader, ThrowingPopulateMessage target) =>
+                    throw new ArgumentException("delegate bug"));
+
+            var target = new ThrowingPopulateMessage();
+            byte[] payload = Frame(9, null, null, null);
+
+            // A ref struct reader cannot be captured by a lambda, so it is constructed inside it.
+            var exception = Assert.Throws<InvalidOperationException>(() =>
+            {
+                var throwingReader = new MessageBufferReader(payload);
+                MessageSerializer.TryDeserializeInto(ref throwingReader, target, out _);
+            });
+
+            Assert.Contains("populate delegate for", exception.Message);
+            Assert.Contains("delegate bug", exception.Message);
+            Assert.IsType<ArgumentException>(exception.InnerException);
         }
 
         [Fact]

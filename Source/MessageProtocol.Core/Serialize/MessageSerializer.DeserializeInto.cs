@@ -65,6 +65,9 @@ namespace MessageProtocol.Serialize
 
         static bool IsFrameRejection(Exception exception)
         {
+            // ArgumentException reaching this filter comes only from the empty-frame guard in PopulateIntoCore; an
+            // ArgumentException thrown inside the populate delegate is wrapped as a configuration error before it can
+            // get here (MP-ARCH-010), so a damaged receiver must not masquerade as a rejected frame.
             return exception is System.IO.InvalidDataException
                 || exception is System.IO.EndOfStreamException
                 || exception is ArgumentException;
@@ -84,7 +87,21 @@ namespace MessageProtocol.Serialize
             if (frame.Length == 0) throw new ArgumentException("Message data is empty.", nameof(reader));
 
             int start = reader.Position;
-            populate!(ref reader, target);
+
+            // Kept separate from the frame-rejection catch in TryDeserializeInto: a generated delegate signals a bad frame
+            // with InvalidDataException/EndOfStreamException, while ArgumentException from a hand-written RegisterPopulate
+            // delegate is a defect in the receiver. Letting it through as "frame rejected" silently dropped a valid frame,
+            // so it becomes the same kind of error as a missing populate method — configuration, not a bad frame (MP-ARCH-010).
+            try
+            {
+                populate!(ref reader, target);
+            }
+            catch (ArgumentException exception)
+            {
+                throw new InvalidOperationException(
+                    $"populate delegate for '{typeof(T).FullName}' failed: {exception.Message}",
+                    exception);
+            }
 
             // A NonId frame carries no length and no type identity, so the reader's remaining bytes are the frame: leftovers
             // mean a different layout or a corrupt frame (KI-5) — the same rule the span entry points apply.
