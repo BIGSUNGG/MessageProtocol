@@ -124,6 +124,29 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 - **드리프트 게이트**: `Test/MessageProtocol.Tests/Contracts/message-catalog.json` 골든 스냅샷과 `Snapshot()` 이 정확히 일치해야 테스트가 통과한다. 갱신은 `scripts/update-contract-snapshot --update`(또는 Windows `scripts\update-contract-snapshot.cmd --update`)로만 하고, 그 diff 를 리뷰에서 검토한다. 스냅샷 직렬화 형식은 `Test/MessageProtocol.ContractSnapshot/ContractSnapshotFile.cs` 하나에 있다(버전·배열 최상위, LF, 2칸 들여쓰기).
 - `Snapshot()`·`GetTypeName()` 은 지문 상수를 리플렉션으로 읽는다 — 제어 루프가 아니라 시작 시점·진단 시점에 호출하는 API 다.
 
+## 다중 프로토콜 스코프 (MP-F10 · 3.5.0)
+
+한 프로세스에서 서로 다른 프로토콜(모듈)이 각자의 MessageId 공간을 쓰는 표면. 기본 스코프는 종전 동작과 100% 동일하고, `MessageSerializer` 의 모든 static API 는 `ProtocolScope.Default` 로 위임한다(구현 1개).
+
+| API | 설명 |
+| ----- | ------ |
+| `ProtocolScope.Default` | 기본 스코프(`"default"`). `ProtocolScope.For("default")` 는 **같은 인스턴스**를 돌려준다 |
+| `ProtocolScope.For(string)` / `For(MessageProtocolId)` | 이름으로 스코프 조회(없으면 생성 후 등록). null 은 `ArgumentNullException`, 빈/공백은 `ArgumentException` |
+| `MessageProtocolId` | 값 동등성(class) 식별자 + `MessageProtocolId.Default`. struct 가 아닌 이유는 `default(MessageProtocolId)` 가 어떤 스코프와도 같지 않은 값을 만들기 때문이다 |
+| `scope.ProtocolId` | 그 스코프의 id |
+| `scope.RegisterHasIdMessage<T>(…)` / `RegisterNonIdMessage<T>(…)` / `RegisterGenericConstruction<T>(…)` / `RegisterType(Type)` | `MessageSerializer` 대응 메서드와 같은 등록을 **이 스코프에** 발행 |
+| `scope.Serialize(object)` / `SerializePooled(object)` / `SerializeToWriter(object, ref …)` | 이 스코프의 writer 표로 object 디스패치 |
+| `scope.Deserialize(byte[]\|Span\|Memory)` / `DeserializeExact(…)` / `DeserializeFromReader(ref …)` | 이 스코프의 reader 표로 라우팅 |
+| `scope.Contains(uint)` / `TryGetRegisteredType(uint, out Type)` / `RegisteredMessageIdCount` | 이 스코프의 등록 상태 |
+| `ProtocolScopeMismatchException` | `DiagnosticCode`(`MSGPROT101`/`MSGPROT102`) + 메시지. **`KeyNotFoundException` 파생**이라 기존 `catch (KeyNotFoundException)` 계약이 그대로 동작한다 |
+| `MessageCatalog.Snapshot(scope)` / `Verify(expected, scope)` / `ProtocolIds()` | 스코프별 카탈로그·검증, 선언 계약을 가진 스코프 id 목록(정렬). 무인자 `Snapshot()`/`Verify()` 는 기본 스코프이며 `MessageContract` 6필드·골든 직렬화 형식은 불변 |
+
+- **소유권** — 한 CLR 타입은 정확히 한 스코프에 속한다. 다른 스코프가 같은 타입을 등록하면 `ProtocolScopeMismatchException`(`MSGPROT101`)이고 아무 것도 발행되지 않는다(타입 표·writer/reader 표·id 표·소유 맵 모두 되돌림). 같은 스코프 경쟁에서 진 쪽은 클레임을 해제하지 않는다 — KI-38 claim-first 규약 유지.
+- **교차 스코프 프레임** — 디스패치 키가 없고 같은 wire id 를 가진 **유일한** 다른 스코프가 있으면 `MSGPROT102` 로 거부하고 메시지에 두 프로토콜 이름과 "프레임에는 프로토콜 태그가 없다"는 사실을 적는다. 어느 스코프로 읽을지는 수신 측이 정한다.
+- **자동 등록 예외** — 기본 스코프의 object 경로만 종전 지연 복구(`RegisterType` 재시도)를 유지한다. 이름 있는 스코프의 미등록 타입은 `MSGPROT101`(다른 스코프 소유) 또는 종전 안내 `InvalidOperationException` 이다 — 등록을 임의의 스코프로 옮기지 않는다.
+- **생성기** — `[assembly: MessageProtocolScope("billing")]` 가 있으면 그 어셈블리의 등록 호출이 `ProtocolScope.For("billing").Register…` 로 **호출 지점에 인라인**된다. 모듈 이니셜라이저 간 순서는 CLR 이 보장하지 않으므로, 스코프를 만드는 별도 이니셜라이저에 기대면 등록이 조용히 기본 스코프로 갈 수 있다(`EmitState.ProtocolScopeId` 주석·ADR-0013). 어트리뷰트가 없으면 방출문은 종전과 **바이트 단위로 동일**하다. `RegisterPopulate` 는 타입 고유 캐시라 스코프를 갖지 않는다.
+- **지문** — 레이아웃 지문·`WireLayout` 은 스코프와 무관하게 같다(스코프는 와이어에 없으므로 지문도 스코프를 반영하지 않는다).
+
 ## 인스턴스 재사용 (DeserializeInto)
 
 수신 측 오브젝트 풀 재사용. 송신의 `SerializePooled` 반대편이며, 와이어 포맷·프레임 레이아웃은 그대로다(ADR-0006 동결 유지).
@@ -197,7 +220,7 @@ hex 2A 00 00 00
 
 예외 계약: 등록(`RegisterHasIdMessage`·`RegisterGenericConstruction` 등)은 **캐시를 채우기 전에** 거부 조건(타입 중복·generic 플래그 오용·와이어 id 중복·HasId id 의 NonId 플래그)을 검증한다 — 거부되면 `InvalidOperationException` 이고 캐시는 오염되지 않는다(KI-11). 미등록·계약 미구현 타입의 `Serialize<T>`·`Deserialize<T>` 는 필요한 멤버를 안내하는 `InvalidOperationException` 을 던진다 — CLR 이 타입별로 영구 캐싱하는 `TypeInitializationException` 이 아니며, 등록 전에 캐시를 먼저 건드렸더라도 이후 델리게이트 등록(`RegisterHasIdMessage<T>(…)`, `RegisterNonIdMessage<T>(…)`)으로 복구된다. 리플렉션 등록 경로(`RegisterHasIdMessage<T>()`·`RegisterNonIdMessage<T>()`·`RegisterGenericConstruction<T>`)는 직렬화 델리게이트 부재를 나중 NRE 가 아니라 **등록 시점**에 같은 예외로 알린다. 백레퍼런스 판독은 컨텍스트가 복원한 인스턴스가 멤버 정적 타입과 호환되는지 검사해, 베이스 타입 멤버로 먼저 기록된 인스턴스를 파생 타입 멤버가 읽는 조합에서 블라인드 `InvalidCastException` 대신 원인과 해법을 안내하는 `InvalidDataException` 을 던진다(KI-34).
 
-진단 계약(생성기, 하위 호환 추가): `MSGPROT019` — 메시지 타입 또는 컨테이닝 타입이 `private`·`protected` 라 모듈 수준 `[ModuleInitializer]` 를 방출할 수 없음(그대로 두면 사용자가 고칠 수 없는 CS8814). `internal`·`public`·`protected internal` 은 허용. `MSGPROT021` — 컬렉션 멤버의 원소 타입이 와이어 바이트를 하나도 갖지 않음(멤버 없는 `struct`): 하한이 0 이라 길이 가드가 성립하지 않고 그 타입의 프레임이 전부 절단으로 거부되므로 생성 시 차단한다(감사 MP-ARCH-001). `MSGPROT020` — 사용자 멤버 이름이 생성 멤버(`MessageId`·`LayoutFingerprint`·`WireLayout`·`Initialize`·`Serialize`·`Deserialize`·4개 헬퍼 접두 `__WritePayload_`·`__PopulatePayload_`·`__ReadPayload_`·`__CreateInstance_`)와 시그니처까지 충돌. 일반 `__` 이름(`__version` 등)은 예약이 아니다. `ref struct` 메시지는 기존 `MSGPROT010` 사유에 추가됐다. 키워드 식별자 멤버(`@event`)는 생성 코드에서 verbatim `@` 로 방출된다. **3.4.0 추가**: `MSGPROT022` — `Dictionary`/`HashSet` 키(요소) 타입이 정렬 가능하지 않아 와이어 순서를 결정적으로 정할 수 없음([ADR-0012](../05-Decisions/ADR-0012-collection-member-types.md)); `MSGPROT023` — `[VarInt]` 가 `int`/`uint`/`long`/`ulong` 밖 멤버에 붙음([ADR-0011](../05-Decisions/ADR-0011-varint-integer-encoding.md)). 둘 다 Error 이며 생성은 발행되지 않는다.
+진단 계약(생성기, 하위 호환 추가): `MSGPROT019` — 메시지 타입 또는 컨테이닝 타입이 `private`·`protected` 라 모듈 수준 `[ModuleInitializer]` 를 방출할 수 없음(그대로 두면 사용자가 고칠 수 없는 CS8814). `internal`·`public`·`protected internal` 은 허용. `MSGPROT021` — 컬렉션 멤버의 원소 타입이 와이어 바이트를 하나도 갖지 않음(멤버 없는 `struct`): 하한이 0 이라 길이 가드가 성립하지 않고 그 타입의 프레임이 전부 절단으로 거부되므로 생성 시 차단한다(감사 MP-ARCH-001). `MSGPROT020` — 사용자 멤버 이름이 생성 멤버(`MessageId`·`LayoutFingerprint`·`WireLayout`·`Initialize`·`Serialize`·`Deserialize`·4개 헬퍼 접두 `__WritePayload_`·`__PopulatePayload_`·`__ReadPayload_`·`__CreateInstance_`)와 시그니처까지 충돌. 일반 `__` 이름(`__version` 등)은 예약이 아니다. `ref struct` 메시지는 기존 `MSGPROT010` 사유에 추가됐다. 키워드 식별자 멤버(`@event`)는 생성 코드에서 verbatim `@` 로 방출된다. **3.4.0 추가**: `MSGPROT022` — `Dictionary`/`HashSet` 키(요소) 타입이 정렬 가능하지 않아 와이어 순서를 결정적으로 정할 수 없음([ADR-0012](../05-Decisions/ADR-0012-collection-member-types.md)); `MSGPROT023` — `[VarInt]` 가 `int`/`uint`/`long`/`ulong` 밖 멤버에 붙음([ADR-0011](../05-Decisions/ADR-0011-varint-integer-encoding.md)). 둘 다 Error 이며 생성은 발행되지 않는다. **3.5.0 추가**: `MSGPROT024` — 어셈블리 `[assembly: MessageProtocolScope("…")]` 의 id 가 비어 있거나 공백 문자열 — 그대로 두면 모듈 초기화 중 예외(타입 초기화 실패)가 되므로 생성 시 차단하고, 그 어셈블리의 등록은 기본 스코프로 폴백해 방출한다([ADR-0013](../05-Decisions/ADR-0013-multi-protocol-scopes.md)).
 
 ## 죽은 API 감사 (2026-09-08)
 

@@ -8,11 +8,20 @@ namespace MessageProtocol.CodeGenerator.Generate
         readonly HashSet<string> _reportedKeys = new();
         int _uniqueId;
 
-        public EmitState(bool hasAsSpan, bool hasSetCount)
+        public EmitState(bool hasAsSpan, bool hasSetCount, string? protocolScopeId = null)
         {
             HasAsSpan = hasAsSpan;
             HasSetCount = hasSetCount;
+            ProtocolScopeId = protocolScopeId;
         }
+
+        /// <summary>
+        /// Protocol id this assembly declared through <c>[assembly: MessageProtocolScope]</c>, or <see langword="null"/> for the
+        /// default scope. Generated registrations name their scope inline instead of relying on a scope-creating module
+        /// initializer, because initializers within an assembly run in an unspecified order — a registration that ran first would
+        /// silently land in the default scope (ADR-0013).
+        /// </summary>
+        public string? ProtocolScopeId { get; }
 
         /// <summary>
         /// Unique number for generated local names (`__item3`, `__coll1`, etc.). State is **per emit**, so the same

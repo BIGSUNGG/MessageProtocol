@@ -22,7 +22,7 @@ namespace MessageProtocol.Serialize
         /// Holder for planting delegates before the <see cref="SerializerCache{T}"/> cctor runs.
         /// Being a separate type, it does not trigger the cache's cctor during Prefill.
         /// </summary>
-        static class SerializerCachePrefill<T>
+        internal static class SerializerCachePrefill<T>
         {
             public static TypedSerializeRefAction<T>? Serialize;
             public static TypedDeserializeRefFunc<T>? Deserialize;

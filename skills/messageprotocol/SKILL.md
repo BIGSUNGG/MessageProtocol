@@ -173,6 +173,22 @@ Choose the **generic** path when the static type is known (fastest, no boxing); 
 
 **Handshake (out of scope for the library).** Ship the JSON (or a `MessageContract[]`) with the build and call `Verify` on startup to compare a client and a server; the library itself performs no runtime handshake.
 
+## Multiple protocols in one process (`ProtocolScope`, 3.5.0)
+
+A scope is a private MessageId space. The default scope is the historical behaviour — every `MessageSerializer.*` member forwards to `ProtocolScope.Default`, so bytes, fingerprints and the catalog are unchanged for existing code.
+
+| API | Use |
+| --- | --- |
+| `ProtocolScope.Default` / `For("billing")` / `For(MessageProtocolId)` | Get or create a scope (created on first request, never removed). `For("default")` returns `Default` itself |
+| `scope.RegisterHasIdMessage<T>(...)` / `RegisterNonIdMessage<T>(...)` / `RegisterGenericConstruction<T>(classId)` / `RegisterType(Type)` | Same registrations as on `MessageSerializer` (delegate overloads included), published into that scope |
+| `scope.Serialize(object)` / `SerializePooled(object)` / `SerializeToWriter(object, ref ...)` | Object dispatch against that scope's writer table |
+| `scope.Deserialize(...)` / `DeserializeExact(...)` / `DeserializeFromReader(ref ...)` | Object dispatch against that scope's reader table |
+| `scope.Contains(id)` / `TryGetRegisteredType(id, out Type)` | Whether the id is a type of this scope |
+| `[assembly: MessageProtocolScope("billing")]` | Every generated registration in the assembly targets that scope, emitted inline as `ProtocolScope.For("billing").RegisterHasIdMessage<T>(...)` |
+| `MessageCatalog.Snapshot(scope)` / `Verify(expected, scope)` / `ProtocolIds()` | Scope-scoped catalog, verification and scope list; the parameterless forms stay on the default scope |
+
+Guarantees: one CLR type belongs to exactly one scope (a second scope throws `ProtocolScopeMismatchException` with `MSGPROT101` and publishes nothing); a frame whose id exists only in another scope is rejected with `MSGPROT102` because the wire carries no protocol tag — the receiver decides the scope; the exception derives from `KeyNotFoundException`; a blank assembly attribute id is the compile error `MSGPROT024`; layout fingerprints do not depend on the scope. `ProtocolScopeMismatchException.DiagnosticCode` carries the code.
+
 ## Instance reuse (`DeserializeInto`)
 
 | Call | Use |
@@ -203,7 +219,7 @@ Diagnostics that never throw, even on random bytes:
 
 ## Exceptions & Errors
 
-### Compile-time diagnostics (MSGPROT001–018)
+### Compile-time diagnostics (MSGPROT001–024)
 
 The generator reports misuse at compile time. Codes 007 and 009 are unassigned. All are errors except MSGPROT012 (warning).
 
@@ -230,6 +246,7 @@ The generator reports misuse at compile time. Codes 007 and 009 are unassigned. 
 | MSGPROT020 | A user member's name collides with a member the generator also declares (`MessageId`, `LayoutFingerprint`, `WireLayout`, `Initialize`, `Serialize`, `Deserialize`, or one of the four helper prefixes `__WritePayload_`, `__PopulatePayload_`, `__ReadPayload_`, `__CreateInstance_`) with a matching signature | Rename the member |
 | MSGPROT022 | A `Dictionary`/`HashSet` key (element) type cannot be ordered, so the wire order would be nondeterministic | Make the key `IComparable<T>`/an ordering primitive/enum, or `[MessageIgnore]` the member |
 | MSGPROT023 | `[VarInt]` on a member that is not `int`/`uint`/`long`/`ulong` (enums are not implicitly widened) | Remove `[VarInt]` or change the member type |
+| MSGPROT024 | `[assembly: MessageProtocolScope(...)]` id is empty or whitespace — the generated module initializer would throw while the assembly loads | Pass a non-empty id, e.g. `[assembly: MessageProtocolScope("billing")]`. Emission falls back to the default scope so the build error is the only symptom |
 
 ### Runtime exceptions
 
@@ -237,7 +254,7 @@ The generator reports misuse at compile time. Codes 007 and 009 are unassigned. 
 | --------- | ----------- | --- |
 | `InvalidDataException` | Deserializing hostile/corrupt data: a non-empty buffer shorter than the id/generic header, boolean bytes other than 0/1, collection length prefixes other than -1 or >=0, foreign-type bytes, forged headers, a generic frame whose **construction ClassId** does not match the requested construction (same declaration MessageId, registered ClassId mismatch), out-of-range reference tags, invalid UTF-8, negative string-length prefixes (other than the `-1` null marker), invalid `decimal` flags, nesting depth exceeded on read, trailing bytes with `DeserializeExact` or on a whole-frame `NonId` read (a `NonId` frame has no type identity, so its length is the contract), or a `NonId` frame passed to object dispatch | Treat as protocol corruption — validate transport framing; for `NonId` use `Deserialize<T>`; for expected trailing padding use plain `Deserialize` |
 | `InvalidOperationException` | Nesting depth exceeded on **write**; duplicate registration of the same type (`RegisterType`/manual registration); serializing an **undeclared generic construction**; invalid attribute constructor arguments (e.g. `ClassId = 0`, id > 2^24-1); a manually registered type missing its contract members | Raise the depth cap on the writer; register the construction with `[GenericMessage]`; fix the attribute arguments |
-| `KeyNotFoundException` | Object dispatch (`Deserialize(byte[])`) on a header MessageId that is not registered (message from another protocol/version, type never registered, or **the protocol assembly's module initializer has not run yet**) | Call `MessageSerializer.RegisterAssembly(typeof(SomeProtocolMessage).Assembly)` once at startup in receive-only processes (it is idempotent), then ensure both sides register the type; check protocol version match |
+| `KeyNotFoundException` | Object dispatch (`Deserialize(byte[])`) on a header MessageId that is not registered (message from another protocol/version, type never registered, or **the protocol assembly's module initializer has not run yet**) | Call `MessageSerializer.RegisterAssembly(typeof(SomeProtocolMessage).Assembly)` once at startup in receive-only processes (it is idempotent), then ensure both sides register the type; check protocol version match. In a named `ProtocolScope`, a frame whose id belongs to another scope arrives as `ProtocolScopeMismatchException` (`MSGPROT102`) — a subtype, so this catch still fires |
 | `EndOfStreamException` | Buffer ends mid-message, or a collection length prefix exceeds the remaining buffer (truncated frame), or a varint is truncated | Fix transport framing / message-length prefixing |
 | `ArgumentException` / `ArgumentNullException` / `ArgumentOutOfRangeException` | Null message or buffer arguments, or an empty buffer (both the library entry points and the generated `T.Deserialize(byte[])`); invalid capacity/depth values passed to writers/readers | Fix the call arguments |
 | `TypeInitializationException` (at first serializer use) | Module-load auto-registration failed — most commonly a cross-assembly duplicate wire MessageId that compile-time analysis could not see | Reconcile ids across assemblies; the inner exception names the colliding type |

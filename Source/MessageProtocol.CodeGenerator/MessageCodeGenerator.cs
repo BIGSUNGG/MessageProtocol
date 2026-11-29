@@ -51,11 +51,44 @@ namespace MessageProtocol.CodeGenerator
                 var polymorphicBases = CollectPolymorphicMessageBases(types, attributeReferences);
                 // Uniqueness state for carrier registration class names — disambiguates on identical-suffix collisions.
                 var usedCarrierSuffixes = new HashSet<string>();
+                // The protocol this assembly declares for its messages; null keeps the default scope and the unchanged generated output.
+                string? protocolScopeId = CollectProtocolScopeId(compilation, spc);
                 foreach (var typeSymbol in types)
                 {
-                    Generate(typeSymbol, compilation, spc, conflicts, usedCarrierSuffixes, attributeReferences, polymorphicBases);
+                    Generate(typeSymbol, compilation, spc, conflicts, usedCarrierSuffixes, attributeReferences, polymorphicBases, protocolScopeId);
                 }
             });
+        }
+
+        /// <summary>
+        /// Reads <c>[assembly: MessageProtocolScope("id")]</c> and reports MSGPROT024 when its argument cannot be used.
+        /// One id per compilation: a second assembly-level attribute is CS0579 at the consumer's build. An invalid id returns
+        /// <see langword="null"/> so the emitted registration stays in the default scope instead of throwing inside a module
+        /// initializer while the assembly loads — the error is reported, so that fallback never reaches a working build.
+        /// </summary>
+        static string? CollectProtocolScopeId(Compilation compilation, SourceProductionContext context)
+        {
+            foreach (var attribute in compilation.Assembly.GetAttributes())
+            {
+                if (attribute.AttributeClass?.ToDisplayString() != MetadataNames.MessageProtocolScopeAttribute)
+                {
+                    continue;
+                }
+
+                string? protocolId = attribute.ConstructorArguments.Length == 1 ? attribute.ConstructorArguments[0].Value as string : null;
+                if (!string.IsNullOrWhiteSpace(protocolId))
+                {
+                    return protocolId;
+                }
+
+                context.ReportDiagnostic(Diagnostic.Create(
+                    DiagnosticDescriptors.InvalidProtocolScopeId,
+                    attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? Location.None,
+                    protocolId ?? "null"));
+                return null;
+            }
+
+            return null;
         }
 
         static IncrementalValuesProvider<INamedTypeSymbol> CreateAttributeProvider(
@@ -76,7 +109,8 @@ namespace MessageProtocol.CodeGenerator
             ConstructionConflicts conflicts,
             HashSet<string> usedCarrierSuffixes,
             AttributeReferences? cachedReferences = null,
-            ImmutableHashSet<INamedTypeSymbol>? polymorphicBases = null)
+            ImmutableHashSet<INamedTypeSymbol>? polymorphicBases = null,
+            string? protocolScopeId = null)
         {
             var location = typeSymbol.Locations.FirstOrDefault() ?? Location.None;
             var attributeReferences = cachedReferences ?? new AttributeReferences(compilation);
@@ -88,7 +122,7 @@ namespace MessageProtocol.CodeGenerator
             {
                 if (GenericConstruction.ValidateConstructionEntries(typeSymbol, constructionEntries, attributeReferences, conflicts, context, location))
                 {
-                    GenericConstruction.EmitConstructionRegistration(typeSymbol, constructionEntries, context, usedCarrierSuffixes);
+                    GenericConstruction.EmitConstructionRegistration(typeSymbol, constructionEntries, context, usedCarrierSuffixes, protocolScopeId);
                 }
             }
 
@@ -233,7 +267,7 @@ namespace MessageProtocol.CodeGenerator
             var collectionsMarshalType = compilation.GetTypeByMetadataName("System.Runtime.InteropServices.CollectionsMarshal");
             bool hasAsSpan = collectionsMarshalType != null;
             bool hasSetCount = collectionsMarshalType?.GetMembers("SetCount").Length > 0;
-            if (!MessageSerializeCodeEmitter.TryEmit(typeMeta, attributeReferences, hasAsSpan, hasSetCount, compilation.Assembly, out string? serializeCode, out var unsupportedMembers, conflicts))
+            if (!MessageSerializeCodeEmitter.TryEmit(typeMeta, attributeReferences, hasAsSpan, hasSetCount, compilation.Assembly, out string? serializeCode, out var unsupportedMembers, conflicts, protocolScopeId))
             {
                 foreach (var unsupported in unsupportedMembers)
                 {

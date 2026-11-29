@@ -41,7 +41,7 @@ namespace MessageProtocol.CodeGenerator.Generate
             sb.AppendLine($"{declarationIndent}    public {staticHidingModifier}const string WireLayout = \"{LayoutFingerprint.ComputeWireLayout(typeMeta)}\";");
             if (typeMeta.CanUseModuleInitializer)
             {
-                sb.AppendLine($"{declarationIndent}    {Method.EmitOnModuleInitialize(typeMeta, indent + "     ", consumerAssembly, serializationGraph)}");
+                sb.AppendLine($"{declarationIndent}    {Method.EmitOnModuleInitialize(typeMeta, indent + "     ", consumerAssembly, serializationGraph, state)}");
                 sb.AppendLine($"{declarationIndent}");
             }
             sb.AppendLine($"{declarationIndent}    {Method.EmitSerialize(typeMeta, indent + "    ", serializationGraph)}");

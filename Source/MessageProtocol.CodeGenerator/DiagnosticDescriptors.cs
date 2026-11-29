@@ -175,5 +175,13 @@ namespace MessageProtocol.CodeGenerator
             category: Category,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor InvalidProtocolScopeId = new(
+            id: "MSGPROT024",
+            title: "Assembly protocol scope id must be a non-empty string constant",
+            messageFormat: "[assembly: MessageProtocolScope(...)] on this assembly declares the protocol id '{0}', which is empty, whitespace or not a string constant. Generated registrations run in a module initializer, so an invalid id would throw while the assembly loads. Declare a non-empty protocol name, for example [assembly: MessageProtocolScope(\"billing\")].",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
     }
 }

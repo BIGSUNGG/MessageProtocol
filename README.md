@@ -286,6 +286,28 @@ Every generated message type carries a `public const string LayoutFingerprint` �
 
 A layout change on an unchanged `MessageId` is silent corruption for the peer, so verify it deliberately: check the fingerprint snapshot into source control, diff it in review, and compare it at startup (server and Unity client) with `Verify`. Regenerating this repository's snapshot is `scripts/update-contract-snapshot --update` (`scripts\update-contract-snapshot.cmd` on Windows). Only generated `[Message]` types are contracts — runtime `RegisterType` registrations and `NonId` messages (no wire MessageId) are not listed, and a generic message that has at least one construction registration appears once as its open declaration (`ClassId` 0) because its closed constructions share that MessageId and carry the ClassId only on the wire. Rows are keyed by MessageId alone, so two different generic declarations that share a MessageId collapse into one row: the definition registered first wins (module-initializer order), the other declaration stays outside the catalog and the drift gate, and `MessageFrame.FormatDump` labels its frames with the surviving definition's name. The generator accepts that shape today — rejecting it would be a breaking change (the combination compiles now) — so it is a documented limitation and a candidate for a future generator diagnostic. The catalog's own summary says the same: a declared contract is the type that carries the generated `LayoutFingerprint`.
 
+### Multiple protocols in one process (`ProtocolScope`, 3.5.0)
+
+Two protocol modules written independently can use the same wire `MessageId` without colliding, because a message id means something only inside its protocol scope:
+
+```csharp
+[assembly: MessageProtocolScope("billing")]      // this assembly's generated [Message] types register into "billing"
+
+var billing = ProtocolScope.For("billing");
+var telemetry = ProtocolScope.For("telemetry");
+
+billing.Contains(0x207EA610u);                   // true
+billing.Deserialize(frame);                      // Billing.InvoiceClosed (alpha's type)
+telemetry.Deserialize(frame);                    // ProtocolScopeMismatchException, MSGPROT102
+```
+
+The default scope *is* the historical one: `MessageSerializer.*` still means `ProtocolScope.Default`, so nothing changes unless you opt in — same bytes, same fingerprints, same catalog. What is enforced:
+
+- **One scope per type.** Registering the same CLR type into a second scope throws `ProtocolScopeMismatchException` (`MSGPROT101`) and publishes nothing (type, writer, reader and id tables are rolled back).
+- **Frames do not name their protocol.** The wire format is unchanged and carries no scope tag, so a frame whose id exists only in another scope is rejected with `MSGPROT102` instead of being misread by a look-alike type. `ProtocolScopeMismatchException` derives from `KeyNotFoundException`, so existing catch blocks keep working.
+- **The generator decides the scope at the call site.** With `[assembly: MessageProtocolScope("billing")]` the emitted registration reads `ProtocolScope.For("billing").RegisterHasIdMessage<T>(...)` — module initializers within one assembly run in unspecified order, so resolving the scope object from a separate initializer would be a race; a blank id is the compile error `MSGPROT024` and the assembly falls back to the default scope instead of failing at load.
+- **The catalog is per scope.** `MessageCatalog.Snapshot(scope)` / `Verify(expected, scope)` describe one protocol and `MessageCatalog.ProtocolIds()` lists the scopes that declare contracts, while the parameterless `Snapshot()`/`Verify()` stay on the default scope — a golden file per protocol fits alongside the existing one. Layout fingerprints do not depend on the scope, because the scope is not on the wire.
+
 ### Reusing an instance on receive (`DeserializeInto`)
 
 The receive-side counterpart of `SerializePooled`: hand the deserializer an object you already own instead of letting it allocate a new one.

@@ -10,14 +10,6 @@ namespace MessageProtocol.Serialize
         /// <summary>Reader delegate dispatched by MessageId.</summary>
         public delegate object BufferReaderFunc(ref MessageBufferReader reader);
 
-        static readonly ConcurrentDictionary<uint, BufferReaderFunc> _readerDispatch = new();
-
-        /// <summary>Generic construction dispatch: (MessageId, ClassId) → reader. The key is a ulong combining both values at 24 bits each.</summary>
-        static readonly ConcurrentDictionary<ulong, BufferReaderFunc> _genericReaderDispatch = new();
-
-        /// <summary>Registered owner type of a (MessageId, ClassId) pair. Used to detect conflicts between constructions.</summary>
-        static readonly ConcurrentDictionary<ulong, Type> _registeredGenericIds = new();
-
         internal static ulong GenericDispatchKey(uint messageId, uint classId)
         {
             return ((ulong)messageId << 24) | (classId & MessageWireFormat.MessageIdValueMask);
@@ -109,17 +101,29 @@ namespace MessageProtocol.Serialize
         /// <summary>object dispatch deserialization: routes to the type registered under the header MessageId (Standalone/Group only).</summary>
         public static object Deserialize(byte[] data)
         {
+            return Deserialize(ProtocolScope.Default, data);
+        }
+
+        internal static object Deserialize(ProtocolScope scope, byte[] data)
+        {
             if (data is null) throw new ArgumentNullException(nameof(data));
-            return Deserialize(new ReadOnlySpan<byte>(data));
+            return Deserialize(scope, new ReadOnlySpan<byte>(data));
         }
 
         /// <summary>object dispatch deserialization: ReadOnlyMemory input.</summary>
-        public static object Deserialize(ReadOnlyMemory<byte> data) => Deserialize(data.Span);
+        public static object Deserialize(ReadOnlyMemory<byte> data) => Deserialize(ProtocolScope.Default, data);
+
+        internal static object Deserialize(ProtocolScope scope, ReadOnlyMemory<byte> data) => Deserialize(scope, data.Span);
 
         /// <summary>object dispatch deserialization: ReadOnlySpan input. Generic messages route to their construction by (MessageId, ClassId).</summary>
         public static object Deserialize(ReadOnlySpan<byte> data)
         {
-            return DeserializeCore(data, out _);
+            return DeserializeCore(ProtocolScope.Default, data, out _);
+        }
+
+        internal static object Deserialize(ProtocolScope scope, ReadOnlySpan<byte> data)
+        {
+            return DeserializeCore(scope, data, out _);
         }
 
         /// <summary>
@@ -130,7 +134,12 @@ namespace MessageProtocol.Serialize
         /// </summary>
         public static object DeserializeExact(ReadOnlySpan<byte> data)
         {
-            var result = DeserializeCore(data, out int consumed);
+            return DeserializeExact(ProtocolScope.Default, data);
+        }
+
+        internal static object DeserializeExact(ProtocolScope scope, ReadOnlySpan<byte> data)
+        {
+            var result = DeserializeCore(scope, data, out int consumed);
             if (consumed != data.Length)
             {
                 ThrowTrailingBytes(consumed, data.Length);
@@ -139,7 +148,7 @@ namespace MessageProtocol.Serialize
         }
 
         /// <summary>Shared routing body — returns the number of bytes consumed (for the full-consumption check).</summary>
-        static object DeserializeCore(ReadOnlySpan<byte> data, out int consumed)
+        static object DeserializeCore(ProtocolScope scope, ReadOnlySpan<byte> data, out int consumed)
         {
             if (data.Length == 0) throw new ArgumentException("Message data is empty.", nameof(data));
 
@@ -164,9 +173,9 @@ namespace MessageProtocol.Serialize
                     throw new System.IO.InvalidDataException($"Message data is too short to read the {MessageWireFormat.GenericIdHeaderSize}-byte generic header.");
                 }
 
-                if (!_genericReaderDispatch.TryGetValue(GenericDispatchKey(messageId, classId), out var genericInvoker))
+                if (!scope.GenericReaderDispatch.TryGetValue(GenericDispatchKey(messageId, classId), out var genericInvoker))
                 {
-                    throw CreateNotRegisteredException(header, messageId, classId, generic: true);
+                    throw CreateNotRegisteredException(scope, header, messageId, classId, generic: true);
                 }
 
                 var genericReader = new MessageBufferReader(data);
@@ -175,9 +184,9 @@ namespace MessageProtocol.Serialize
                 return genericValue;
             }
 
-            if (!_readerDispatch.TryGetValue(messageId, out var invoker))
+            if (!scope.ReaderDispatch.TryGetValue(messageId, out var invoker))
             {
-                throw CreateNotRegisteredException(header, messageId, 0u, generic: false);
+                throw CreateNotRegisteredException(scope, header, messageId, 0u, generic: false);
             }
 
             var reader = new MessageBufferReader(data);
@@ -197,15 +206,28 @@ namespace MessageProtocol.Serialize
         /// <remarks>
         /// The exception type stays <see cref="KeyNotFoundException"/> - part of the published dispatch contract (known rejection type for
         /// callers and for the fuzz harness) - and the text keeps its former prefix, then adds the wire decomposition and the recovery steps.
+        /// When another protocol scope (and only one) routes this id, the failure names that scope instead and carries the code
+        /// <c>MSGPROT102</c>: the frame is not unknown, it belongs to a protocol the caller did not dispatch in (ADR-0013).
         /// NoInlining keeps the string building out of the hot dispatch bodies, as with <see cref="ThrowTrailingBytes"/>.
         /// </remarks>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        static KeyNotFoundException CreateNotRegisteredException(byte headerByte, uint messageId, uint classId, bool generic)
+        static KeyNotFoundException CreateNotRegisteredException(ProtocolScope scope, byte headerByte, uint messageId, uint classId, bool generic)
         {
             var flags = MessageWireFormat.GetFlags(headerByte);
             string key = generic
                 ? $"Generic message type with ID {messageId} and ClassId {classId} is not registered"
                 : $"Message type with ID {messageId} is not registered";
+
+            ProtocolScope? owner = ProtocolScope.FindOnlyOtherScopeWithMessageId(scope, messageId);
+            if (owner is not null)
+            {
+                return new ProtocolScopeMismatchException(
+                    ProtocolScopeMismatchException.FrameOwnershipCode,
+                    $"{key} in protocol scope '{scope.ProtocolId}' (wire header 0x{headerByte:X2} = flags {flags} (0x{(byte)flags:X2}), category {MessageWireFormat.GetCategory(headerByte)}; " +
+                    $"wire MessageId 0x{messageId:X8}" + (generic ? $", wire ClassId 0x{classId:X6}" : string.Empty) + "). " +
+                    $"That MessageId is registered in protocol scope '{owner.ProtocolId}' and nowhere else, so this frame belongs to that protocol. " +
+                    "A frame carries no protocol tag: dispatch it in the scope its connection belongs to (ProtocolScope.For(\"" + owner.ProtocolId + "\").Deserialize(...)).");
+            }
 
             return new KeyNotFoundException(
                 $"{key} (wire header 0x{headerByte:X2} = flags {flags} (0x{(byte)flags:X2}), category {MessageWireFormat.GetCategory(headerByte)}; " +
@@ -231,7 +253,7 @@ namespace MessageProtocol.Serialize
 
         /// <summary>NonId frame overrun — a NonId frame has no type identity, so the declared length is the only boundary contract.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        static void ThrowNonIdTrailingBytes<T>(int consumed, int total)
+        internal static void ThrowNonIdTrailingBytes<T>(int consumed, int total)
         {
             throw new System.IO.InvalidDataException(
                 $"NonId frame consumed {consumed} of {total} bytes; {total - consumed} trailing byte(s) remain but '{typeof(T).FullName}' does not use them. " +
@@ -247,6 +269,11 @@ namespace MessageProtocol.Serialize
         /// </remarks>
         public static object DeserializeFromReader(ref MessageBufferReader reader)
         {
+            return DeserializeFromReader(ProtocolScope.Default, ref reader);
+        }
+
+        internal static object DeserializeFromReader(ProtocolScope scope, ref MessageBufferReader reader)
+        {
             var unread = reader.UnreadSpan;
             if (unread.Length == 0) throw new System.IO.InvalidDataException("Reader has no data to deserialize.");
 
@@ -260,14 +287,14 @@ namespace MessageProtocol.Serialize
                     throw new System.IO.InvalidDataException($"Reader data is too short to read the {MessageWireFormat.GenericIdHeaderSize}-byte generic header.");
                 }
 
-                if (!_genericReaderDispatch.TryGetValue(GenericDispatchKey(messageId, classId), out invoker))
+                if (!scope.GenericReaderDispatch.TryGetValue(GenericDispatchKey(messageId, classId), out invoker))
                 {
-                    throw CreateNotRegisteredException(unread[0], messageId, classId, generic: true);
+                    throw CreateNotRegisteredException(scope, unread[0], messageId, classId, generic: true);
                 }
             }
-            else if (!_readerDispatch.TryGetValue(messageId, out invoker))
+            else if (!scope.ReaderDispatch.TryGetValue(messageId, out invoker))
             {
-                throw CreateNotRegisteredException(unread[0], messageId, 0u, generic: false);
+                throw CreateNotRegisteredException(scope, unread[0], messageId, 0u, generic: false);
             }
 
             // This is a public entry point, so a manual implementation may keep using the same reader after an exception — pair the calls in a finally.
@@ -282,6 +309,7 @@ namespace MessageProtocol.Serialize
             }
         }
 
+        /// <summary>The decoded MessageId of a frame header at the start of <paramref name="data"/>.</summary>
         static uint ReadMessageIdFromHeader(ReadOnlySpan<byte> data)
         {
             // One decoder for the whole library: frame inspection (MessageFrame/TryReadMessageId) reads the same bytes the
@@ -297,48 +325,6 @@ namespace MessageProtocol.Serialize
             }
 
             throw new System.IO.InvalidDataException($"Message data is too short to read the {MessageWireFormat.IdHeaderSize}-byte message id.");
-        }
-
-        internal static void RegisterReaderInvoker(uint messageId, BufferReaderFunc invoker)
-        {
-            if (!_readerDispatch.TryAdd(messageId, invoker))
-            {
-                throw new InvalidOperationException($"Message id {messageId} already registered for deserialization.");
-            }
-        }
-
-        internal static bool TryRemoveReaderInvoker(uint messageId)
-        {
-            return _readerDispatch.TryRemove(messageId, out _);
-        }
-
-        internal static void RegisterGenericReaderInvoker(uint messageId, uint classId, Type type, BufferReaderFunc invoker)
-        {
-            ulong key = GenericDispatchKey(messageId, classId);
-            var existing = _registeredGenericIds.GetOrAdd(key, type);
-            if (!ReferenceEquals(existing, type))
-            {
-                throw new InvalidOperationException(
-                    $"Generic construction with MessageId {messageId} and ClassId {classId} is already registered by '{existing.FullName}'.");
-            }
-
-            if (!_genericReaderDispatch.TryAdd(key, invoker))
-            {
-                _registeredGenericIds.TryRemove(key, out _);
-                throw new InvalidOperationException(
-                    $"Generic construction with MessageId {messageId} and ClassId {classId} is already registered for deserialization.");
-            }
-        }
-
-        internal static bool TryRemoveGenericReaderInvoker(uint messageId, uint classId)
-        {
-            ulong key = GenericDispatchKey(messageId, classId);
-            // Registration publishes owner→dispatch, so removal (rollback) goes in reverse, dispatch→owner — with the same order
-            // there would be a window where the owner disappears while dispatch is still alive, letting a re-registration of the same key
-            // claim the owner and have the rollback erase the new registration's dispatch (KI-38 audit FINDING 3, reached only on failed registration paths).
-            bool removed = _genericReaderDispatch.TryRemove(key, out _);
-            _registeredGenericIds.TryRemove(key, out _);
-            return removed;
         }
     }
 }

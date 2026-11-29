@@ -3,6 +3,8 @@ namespace MessageProtocol.CodeGenerator.Reference
     internal static class MetadataNames
     {
         public const string MessageAttribute = "MessageProtocol.MessageAttribute";
+        // Assembly-level: [assembly: MessageProtocolScope("id")] sends this assembly's generated registrations to a named scope.
+        public const string MessageProtocolScopeAttribute = "MessageProtocol.MessageProtocolScopeAttribute";
         public const string MessageKind = "MessageProtocol.MessageKind";
         public const string MessageIgnoreAttribute = "MessageProtocol.MessageIgnoreAttribute";
         public const string MessageIncludeAttribute = "MessageProtocol.MessageIncludeAttribute";

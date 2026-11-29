@@ -2,6 +2,17 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-30 (10) (L 기능 · Wave 2 · MP-F10 · 3.5.0)
+
+- **다중 프로토콜 스코프(MP-F10, [ADR-0013](../05-Decisions/ADR-0013-multi-protocol-scopes.md))** — 한 프로세스에서 서로 다른 프로토콜이 각자의 MessageId 공간을 쓴다. `ProtocolScope` 가 등록·디스패치 테이블 7개(등록 타입·id→타입·ClassId·writer·reader·제네릭 reader·제네릭 id)를 소유하고, `MessageSerializer` 의 모든 static API 는 `ProtocolScope.Default` 로 위임하는 얇은 전달자로 바뀌었다 — 구현은 한 벌이고 시그니처·문서 주석·제네릭 핫 패스(`SerializerCache<T>` 만 읽음)는 그대로다. 신규 공개 표면: `MessageProtocolId`(값 동등성 class), `ProtocolScope.Default`/`For(string|MessageProtocolId)`, `scope` 인스턴스 등록·직렬화·역직렬화·조회 메서드, `[assembly: MessageProtocolScope("billing")]`, `ProtocolScopeMismatchException`(`DiagnosticCode`).
+- **기본 스코프 불변** — `MessageSerializer.*`·`MessageCatalog.Snapshot()`/`Verify()`·`MessageContract` 6필드·골든 카탈로그·레이아웃 지문·와이어 바이트 전부 종전과 동일. 기존 482건 회귀 0(총 491, net8.0·net9.0 각각).
+- **격리 규칙** — 같은 wire id 라도 스코프가 다르면 다른 타입. 한 CLR 타입은 한 스코프 소유(`MSGPROT101`, 발행 전면 되돌림·claim-first 유지), 와이어에 프로토콜 태그가 없으므로 다른 스코프에만 있는 id 의 프레임은 `MSGPROT102` 로 명시 거부(두 프로토콜 이름 포함). 두 코드 모두 `KeyNotFoundException` 파생이라 기존 catch 계약 유지.
+- **생성기** — 어셈블리 어트리뷰트가 있으면 등록 호출을 `ProtocolScope.For("…").Register…` 로 **호출 지점에 인라인**(모듈 이니셜라이저 순서 무관), 없으면 종전과 바이트 단위 동일. 빈/공백 id 는 신규 `MSGPROT024`(Error). `AnalyzerReleases.Unshipped.md` 에 `MSGPROT022`·`023`·`024` 행 추가(022·023 은 코드에만 있던 누락).
+- **카탈로그** — `Snapshot(scope)`·`Verify(expected, scope)`·`ProtocolIds()` 추가. 스코프별 골든 파일을 쓸 수 있고 기존 골든 파일은 그대로 통과한다.
+- **버전** — `Source/Directory.Build.props` 3.4.0 → **3.5.0 (minor)**. 추가형·옵트인이라 파괴적 요소가 없어 ADR 이 메이저 업 필요 없다고 판정 → 마이그레이션 문서 불필요(ADR-0013 "버전 정책").
+- **검증** — `Test/MessageProtocol.Tests/ProtocolScopeTests.cs` 9건: 런타임 방출 어셈블리 두 개가 같은 wire id(`0x207EA610`)를 서로 다른 타입으로 등록, 교차 스코프 프레임 거부(`MSGPROT102`), 타입 소유 충돌(`MSGPROT101`)+상태 불변, 실패한 등록의 클레임 되돌림 후 재시도 성공, 스코프별 카탈로그·기본 카탈로그 불변, 생성기 방출문 대조, 지문 스코프 무관, `MSGPROT024`. 빌드 경고 0·오류 0, `--no-build` 테스트 net8.0/net9.0 실패 0·건너뜀 0.
+- **문서** — [Feature-Spec](../02-Architecture/Feature-Spec.md) F16, [Public-API](../03-Reference/Public-API.md) "다중 프로토콜 스코프" 절 + `MSGPROT024`, README, `skills/messageprotocol/SKILL.md` 동기화.
+
 ## 2026-11-29 (9) (L 기능 · Wave 1 · MP-F08·F09 · 3.4.0)
 
 - **컬렉션·널러블 멤버 타입(MP-F08, [ADR-0012](05-Decisions/ADR-0012-collection-member-types.md))** — `Dictionary<TKey,TValue>`·`HashSet<T>`·`T?`(값 타입 널러블)가 3.3.x 까지 `MSGPROT006` 으로 거부되던 표면이다. 와이어: dictionary/set = `int32 count`(`-1`=null) + 엔트리들, `T?` = 1바이트 태그(0=null/1=값). **결정적 순서가 계약**이다 — 키/요소를 오름차순으로 정렬해 엔트리 순서가 삽입 이력·런타임에 의존하지 않는다. 비교자는 `string` → `StringComparer.Ordinal`(culture 비교는 같은 데이터를 로캘별 다른 바이트로 만든다), 그 밖 → `Comparer<T>.Default`. 비교자 기준 동률인 서로 다른 두 키는 **쓰기에서 `InvalidOperationException`** 으로 거부한다(조용한 비결정성 차단). 읽기 중복 키는 **마지막 값 승리**, set 중복 요소는 합침. 키는 정렬 가능해야 하며 아니면 **`MSGPROT022`**(Error), 구체 `Dictionary<,>`·`HashSet<>` 만 지원하고 `IDictionary<,>`·`ISet<>`·`SortedDictionary<,>` 은 종전대로 `MSGPROT006`.

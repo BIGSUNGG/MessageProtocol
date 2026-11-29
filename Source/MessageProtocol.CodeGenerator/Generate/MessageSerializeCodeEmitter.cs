@@ -2,6 +2,7 @@ using MessageProtocol.CodeGenerator.Graph;
 using MessageProtocol.CodeGenerator.Metadata;
 using MessageProtocol.CodeGenerator.Reference;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using System.Collections.Immutable;
 using System.Text;
 
@@ -23,9 +24,10 @@ namespace MessageProtocol.CodeGenerator.Generate
             IAssemblySymbol consumerAssembly,
             out string? code,
             out ImmutableArray<UnsupportedMemberInfo> unsupportedMembers,
-            ConstructionConflicts? conflicts = null)
+            ConstructionConflicts? conflicts = null,
+            string? protocolScopeId = null)
         {
-            var state = new EmitState(hasAsSpan, hasSetCount);
+            var state = new EmitState(hasAsSpan, hasSetCount, protocolScopeId);
             var serializationGraph = SerializationGraph.Create(typeMeta, attributeReferences);
             var sb = new StringBuilder();
 
@@ -47,6 +49,18 @@ namespace MessageProtocol.CodeGenerator.Generate
             code = sb.ToString();
             unsupportedMembers = ImmutableArray<UnsupportedMemberInfo>.Empty;
             return true;
+        }
+
+        /// <summary>
+        /// The receiver generated registration calls go through: <c>MessageSerializer</c> for the default scope (unchanged output),
+        /// or the named scope this assembly declared. Both emitters — per-type module initializers and carrier registration
+        /// classes — take it from here, so a scoped assembly can never split its registrations across two scopes.
+        /// </summary>
+        internal static string RegistrationTarget(string? protocolScopeId)
+        {
+            return protocolScopeId is null
+                ? "MessageSerializer"
+                : $"ProtocolScope.For({SymbolDisplay.FormatLiteral(protocolScopeId, quote: true)})";
         }
 
         /// <summary>

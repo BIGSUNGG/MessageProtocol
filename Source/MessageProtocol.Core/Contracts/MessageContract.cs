@@ -5,7 +5,7 @@ namespace MessageProtocol
     /// declared kind/category, the CLR type name, and the build-time <see cref="LayoutFingerprint"/> (ADR-0010).
     /// <para>
     /// NonId messages are not represented: a NonId frame carries no MessageId, so it cannot be keyed by one
-    /// (see <see cref="MessageCatalog.Snapshot"/>).
+    /// (see <see cref="MessageCatalog.Snapshot()"/>) and its per-scope overload.
     /// </para>
     /// </summary>
     /// <param name="MessageId">Composed wire MessageId (header byte + 24-bit id value) — the same value the generated serializer writes.</param>

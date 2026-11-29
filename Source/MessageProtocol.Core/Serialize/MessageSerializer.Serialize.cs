@@ -1,14 +1,10 @@
 using System;
-using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 
 namespace MessageProtocol.Serialize
 {
     public static partial class MessageSerializer
     {
-        /// <summary>Dispatch table finding the per-type serialize delegate for the object path.</summary>
-        static readonly ConcurrentDictionary<Type, BufferWriterAction> _writerDispatch = new();
-
         /// <summary>object-path serialize delegate.</summary>
         public delegate void BufferWriterAction(object message, ref MessageBufferWriter writer);
 
@@ -58,7 +54,7 @@ namespace MessageProtocol.Serialize
         /// Reports a missing serialize delegate in the cache. Reported here instead of throwing from the <see cref="SerializerCache{T}"/> cctor,
         /// so the CLR does not permanently cache the initialization failure per type and a later delegate registration can recover (Known-Issues KI-11).
         /// </summary>
-        static void ThrowMissingSerialize<T>()
+        internal static void ThrowMissingSerialize<T>()
         {
             throw new InvalidOperationException(
                 $"Type '{typeof(T).FullName}' has no serialize method. " +
@@ -71,11 +67,16 @@ namespace MessageProtocol.Serialize
         /// <summary>object dispatch path: serializes by runtime type (polymorphism). Returns a byte[] for compatibility.</summary>
         public static byte[] Serialize(object message)
         {
+            return Serialize(ProtocolScope.Default, message);
+        }
+
+        internal static byte[] Serialize(ProtocolScope scope, object message)
+        {
             if (message is null) throw new ArgumentNullException(nameof(message));
             var writer = MessageBufferWriter.Create();
             try
             {
-                var invoker = GetWriterInvoker(message.GetType());
+                var invoker = GetWriterInvoker(scope, message.GetType());
                 invoker(message, ref writer);
                 return writer.ToArray();
             }
@@ -88,11 +89,16 @@ namespace MessageProtocol.Serialize
         /// <summary>object dispatch path: returns a <see cref="PooledBuffer"/>.</summary>
         public static PooledBuffer SerializePooled(object message)
         {
+            return SerializePooled(ProtocolScope.Default, message);
+        }
+
+        internal static PooledBuffer SerializePooled(ProtocolScope scope, object message)
+        {
             if (message is null) throw new ArgumentNullException(nameof(message));
             var writer = MessageBufferWriter.Create();
             try
             {
-                var invoker = GetWriterInvoker(message.GetType());
+                var invoker = GetWriterInvoker(scope, message.GetType());
                 invoker(message, ref writer);
                 return writer.ToPooledBuffer();
             }
@@ -111,8 +117,13 @@ namespace MessageProtocol.Serialize
         /// </remarks>
         public static void SerializeToWriter(object message, ref MessageBufferWriter writer)
         {
+            SerializeToWriter(ProtocolScope.Default, message, ref writer);
+        }
+
+        internal static void SerializeToWriter(ProtocolScope scope, object message, ref MessageBufferWriter writer)
+        {
             if (message is null) throw new ArgumentNullException(nameof(message));
-            var invoker = GetWriterInvoker(message.GetType());
+            var invoker = GetWriterInvoker(scope, message.GetType());
 
             // This is a public entry point, so the caller may keep writing to the same writer after an exception — pair the calls in a finally.
             writer.EnterNestedObject();
@@ -128,53 +139,56 @@ namespace MessageProtocol.Serialize
 
         static readonly object _lazyRegisterLock = new();
 
-        static BufferWriterAction GetWriterInvoker(Type messageType)
+        /// <summary>
+        /// Resolves the object-path writer for a type inside <paramref name="scope"/>. The default scope keeps the lazy
+        /// <see cref="RegisterType"/> recovery of earlier versions; a named scope does not, because the type's protocol is decided by the
+        /// assembly that declares it, and guessing a scope from a caller's argument would register a foreign type into it (ADR-0013).
+        /// </summary>
+        /// <exception cref="ProtocolScopeMismatchException">Another protocol scope owns <paramref name="messageType"/>.</exception>
+        static BufferWriterAction GetWriterInvoker(ProtocolScope scope, Type messageType)
         {
-            if (_writerDispatch.TryGetValue(messageType, out var invoker))
+            if (scope.WriterDispatch.TryGetValue(messageType, out var invoker))
             {
                 return invoker;
             }
 
-            // Lazy registration for manually implemented types whose ModuleInitializer has not run.
-            lock (_lazyRegisterLock)
+            if (ReferenceEquals(scope, ProtocolScope.Default))
             {
-                if (_writerDispatch.TryGetValue(messageType, out invoker))
+                lock (_lazyRegisterLock)
+                {
+                    if (scope.WriterDispatch.TryGetValue(messageType, out invoker))
+                    {
+                        return invoker;
+                    }
+
+                    try
+                    {
+                        RegisterType(messageType);
+                    }
+                    catch (InvalidOperationException) when (scope.WriterDispatch.ContainsKey(messageType))
+                    {
+                        // Already registered by a race with another thread.
+                    }
+                }
+
+                if (scope.WriterDispatch.TryGetValue(messageType, out invoker))
                 {
                     return invoker;
                 }
-
-                try
-                {
-                    RegisterType(messageType);
-                }
-                catch (InvalidOperationException) when (_writerDispatch.ContainsKey(messageType))
-                {
-                    // Already registered by a race with another thread.
-                }
             }
-
-            if (_writerDispatch.TryGetValue(messageType, out invoker))
+            else
             {
-                return invoker;
+                ProtocolScope? owner = ProtocolScope.FindOwner(messageType);
+                if (owner is not null)
+                {
+                    throw ProtocolScope.CreateTypeOwnershipException(scope, messageType, owner, "serialize");
+                }
             }
 
             throw new InvalidOperationException(
                 $"Type '{messageType.FullName}' is not registered for serialization. " +
                 $"Ensure the type is generated via MessageProtocol.CodeGenerator and referenced so its ModuleInitializer runs, " +
                 $"or call MessageSerializer.RegisterType(typeof({messageType.Name})) manually.");
-        }
-
-        internal static void RegisterWriterInvoker(Type type, BufferWriterAction invoker)
-        {
-            if (!_writerDispatch.TryAdd(type, invoker))
-            {
-                throw new InvalidOperationException($"Type '{type.FullName}' already registered for serialization.");
-            }
-        }
-
-        internal static bool TryRemoveWriterInvoker(Type type)
-        {
-            return _writerDispatch.TryRemove(type, out _);
         }
     }
 }

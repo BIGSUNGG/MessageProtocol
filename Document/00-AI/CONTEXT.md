@@ -29,13 +29,13 @@ updated: 2026-09-30
 
 1. CONTEXT (지금)
 2. [GLOSSARY](./GLOSSARY.md)
-3. [Feature-Spec](../02-Architecture/Feature-Spec.md) — 지원 기능 스펙 (F1–F10)
+3. [Feature-Spec](../02-Architecture/Feature-Spec.md) — 지원 기능 스펙 (F1–F16)
 4. [Overview](../02-Architecture/Overview.md) (Architecture)
 5. [Packages](../03-Reference/Packages.md) · [Public-API](../03-Reference/Public-API.md)
 6. `05-Decisions/` ADR ([ADR-0001](../05-Decisions/ADR-0001-Rewrite-Bootstrap.md))
 7. [CONVENTIONS](./CONVENTIONS.md)
 
-## 패키지 요약 (3.2.1)
+## 패키지 요약 (3.5.0)
 
 | NuGet 패키지 | 설명 |
 | -------------- | ------ |

@@ -10,6 +10,11 @@ namespace MessageProtocol
     /// dispatches but is not a declared contract (ADR-0010 §6), so the catalog leaves it out. A generic message is
     /// represented once, by its open declaration (the construction registration publishes it); closed constructions
     /// share that MessageId and add no row — their ClassId lives on the wire, not in the catalog key.
+    /// <para>
+    /// The catalog is per protocol scope: <see cref="Snapshot()"/> is the default scope's view and keeps its historical shape,
+    /// <see cref="Snapshot(ProtocolScope)"/> answers for another protocol in the same rows, and <see cref="ProtocolIds"/> lists the
+    /// protocols this process holds contracts for (ADR-0013).
+    /// </para>
     /// </summary>
     public static class MessageCatalog
     {
@@ -23,17 +28,58 @@ namespace MessageProtocol
         /// message appears as its open declaration with <see cref="MessageContract.ClassId"/> 0 — the closed constructions
         /// share that MessageId and are not separate rows. NonId messages are excluded too: they have no MessageId on the
         /// wire and therefore no catalog key.
+        /// <para>
+        /// This is the default protocol scope's snapshot — byte-for-byte the catalog of earlier versions, including the golden
+        /// file's shape. Use <see cref="Snapshot(ProtocolScope)"/> for another protocol.
+        /// </para>
         /// </summary>
         public static IReadOnlyList<MessageContract> Snapshot()
         {
-            var contracts = new List<MessageContract>(MessageSerializer.RegisteredMessageIdCount);
-            foreach (var registration in DeclaredRegistrations())
+            return Snapshot(ProtocolScope.Default);
+        }
+
+        /// <summary>
+        /// The declared contracts of one protocol scope, in the shape <see cref="Snapshot()"/> has always had: the row type
+        /// carries no scope field, so a shared golden file and every existing <see cref="Verify(IEnumerable{MessageContract})"/>
+        /// caller keep working (ADR-0013). Two scopes may each publish a row with the same MessageId — that is the point of
+        /// scoping, and <see cref="ProtocolIds"/> says which protocols this process can answer for.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="scope"/> is <see langword="null"/>.</exception>
+        public static IReadOnlyList<MessageContract> Snapshot(ProtocolScope scope)
+        {
+            if (scope is null) throw new ArgumentNullException(nameof(scope));
+
+            var contracts = new List<MessageContract>(MessageSerializer.RegisteredMessageIdCountIn(scope));
+            foreach (var registration in DeclaredRegistrations(scope))
             {
-                contracts.Add(CreateContract(registration.Key, registration.Value));
+                contracts.Add(CreateContract(scope, registration.Key, registration.Value));
             }
 
             contracts.Sort(static (left, right) => left.MessageId.CompareTo(right.MessageId));
             return contracts;
+        }
+
+        /// <summary>
+        /// The protocol ids whose scope holds at least one declared contract, ordered by id (ordinal). An id registered only by
+        /// hand-written types is not a declared contract and does not appear; <see cref="ProtocolScope.All"/> lists every created
+        /// scope instead.
+        /// </summary>
+        public static IReadOnlyList<MessageProtocolId> ProtocolIds()
+        {
+            var ids = new List<MessageProtocolId>();
+            foreach (var scope in ProtocolScope.All)
+            {
+                foreach (var registration in MessageSerializer.RegisteredMessagesIn(scope))
+                {
+                    if (ReadLayoutFingerprint(registration.Value) is not null)
+                    {
+                        ids.Add(scope.ProtocolId);
+                        break;
+                    }
+                }
+            }
+
+            return ids;
         }
 
         /// <summary>
@@ -74,7 +120,18 @@ namespace MessageProtocol
         /// </summary>
         public static IReadOnlyList<string> Verify(IEnumerable<MessageContract> expected)
         {
+            return Verify(expected, ProtocolScope.Default);
+        }
+
+        /// <summary>
+        /// The same comparison against one protocol scope's catalog. A peer that speaks a different protocol is compared in that
+        /// protocol's scope, so its ids and fingerprints are checked against the same tables that will route its frames.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="expected"/> or <paramref name="scope"/> is <see langword="null"/>.</exception>
+        public static IReadOnlyList<string> Verify(IEnumerable<MessageContract> expected, ProtocolScope scope)
+        {
             if (expected is null) throw new ArgumentNullException(nameof(expected));
+            if (scope is null) throw new ArgumentNullException(nameof(scope));
 
             var expectedById = new Dictionary<uint, MessageContract>();
             var duplicatedIds = new List<uint>();
@@ -103,14 +160,14 @@ namespace MessageProtocol
 
             foreach (var contract in expectedById.Values)
             {
-                if (!MessageSerializer.TryGetRegisteredType(contract.MessageId, out Type? actualType))
+                if (!MessageSerializer.TryGetRegisteredTypeIn(scope, contract.MessageId, out Type? actualType))
                 {
                     differences.Add(
                         $"MessageId 0x{contract.MessageId:X8} ({contract.TypeName}) is in the expected snapshot but is not registered in this process.");
                     continue;
                 }
 
-                MessageContract actual = CreateContract(contract.MessageId, actualType);
+                MessageContract actual = CreateContract(scope, contract.MessageId, actualType);
                 AppendFieldDifference(differences, contract.MessageId, nameof(MessageContract.ClassId), contract.ClassId, actual.ClassId);
                 AppendFieldDifference(differences, contract.MessageId, nameof(MessageContract.Kind), contract.Kind, actual.Kind);
                 AppendFieldDifference(differences, contract.MessageId, nameof(MessageContract.Category), contract.Category, actual.Category);
@@ -118,7 +175,7 @@ namespace MessageProtocol
                 AppendFieldDifference(differences, contract.MessageId, nameof(MessageContract.LayoutFingerprint), contract.LayoutFingerprint, actual.LayoutFingerprint);
             }
 
-            foreach (var registration in DeclaredRegistrations())
+            foreach (var registration in DeclaredRegistrations(scope))
             {
                 if (!expectedById.ContainsKey(registration.Key))
                 {
@@ -149,9 +206,9 @@ namespace MessageProtocol
         /// which code happened to run first. Generic constructions add their open declaration (a generated type with
         /// the fingerprint constant), so the declaration is the drift-gated row for every construction.
         /// </summary>
-        static IEnumerable<KeyValuePair<uint, Type>> DeclaredRegistrations()
+        static IEnumerable<KeyValuePair<uint, Type>> DeclaredRegistrations(ProtocolScope scope)
         {
-            foreach (var registration in MessageSerializer.RegisteredMessages())
+            foreach (var registration in MessageSerializer.RegisteredMessagesIn(scope))
             {
                 if (ReadLayoutFingerprint(registration.Value) is not null)
                 {
@@ -172,13 +229,13 @@ namespace MessageProtocol
             return field?.GetValue(null) as string;
         }
 
-        static MessageContract CreateContract(uint messageId, Type type)
+        static MessageContract CreateContract(ProtocolScope scope, uint messageId, Type type)
         {
             byte headerByte = (byte)(messageId >> 24);
             MessageFlag flags = MessageWireFormat.GetFlags(headerByte);
             return new MessageContract(
                 messageId,
-                MessageSerializer.GetRegisteredClassId(type),
+                MessageSerializer.GetRegisteredClassIdIn(scope, type),
                 DecodeKind(flags),
                 (MessageCategory)MessageWireFormat.GetCategory(headerByte),
                 type.FullName ?? type.Name,

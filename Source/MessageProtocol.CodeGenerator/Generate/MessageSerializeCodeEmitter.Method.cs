@@ -11,13 +11,15 @@ namespace MessageProtocol.CodeGenerator.Generate
         /// <summary>Emitter for Serialize / Deserialize / ModuleInitializer / graph helper methods.</summary>
         internal static class Method
         {
-            public static string EmitOnModuleInitialize(TypeMetadata typeMeta, string indent, IAssemblySymbol? consumerAssembly, SerializationGraph graph)
+            public static string EmitOnModuleInitialize(TypeMetadata typeMeta, string indent, IAssemblySymbol? consumerAssembly, SerializationGraph graph, EmitState state)
             {
                 // Initialize is internal, so by default only same-assembly bases can be hideable targets — omit `new`
                 // for out-of-assembly bases, except when the base assembly opens access via InternalsVisibleTo.
                 string staticHidingModifier = GetStaticHidingModifier(typeMeta, isModuleInitializer: true, consumerAssembly);
                 string typeName = typeMeta.Symbol.Name;
                 bool hasId = typeMeta.IsStandaloneMessage || typeMeta.IsGroupMessage;
+                // Default scope emits MessageSerializer.* exactly as before; a scoped assembly names its scope at the call site.
+                string registrationTarget = RegistrationTarget(state.ProtocolScopeId);
 
                 var sb = new StringBuilder();
                 sb.AppendLine($@"
@@ -27,11 +29,11 @@ namespace MessageProtocol.CodeGenerator.Generate
                 if (hasId)
                 {
                     // Delegate + MessageId passed directly → skips SerializerCache reflection.
-                    sb.AppendLine($@"{indent}    MessageSerializer.RegisterHasIdMessage<{typeName}>({typeName}.Serialize, {typeName}.Deserialize, {typeName}.MessageId);");
+                    sb.AppendLine($@"{indent}    {registrationTarget}.RegisterHasIdMessage<{typeName}>({typeName}.Serialize, {typeName}.Deserialize, {typeName}.MessageId);");
                 }
                 else
                 {
-                    sb.AppendLine($@"{indent}    MessageSerializer.RegisterNonIdMessage<{typeName}>({typeName}.Serialize, {typeName}.Deserialize);");
+                    sb.AppendLine($@"{indent}    {registrationTarget}.RegisterNonIdMessage<{typeName}>({typeName}.Serialize, {typeName}.Deserialize);");
                 }
                 if (graph.RootType.IsReferenceType)
                 {

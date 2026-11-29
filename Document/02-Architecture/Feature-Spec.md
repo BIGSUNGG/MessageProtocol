@@ -277,6 +277,26 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 
 검증: `Test/MessageProtocol.Tests/VarIntTests.cs` 17건 — 1바이트 폭·64 경계·ZigZag 부호·비부호 직접 인코딩·미부여 멤버 고정폭·경계 왕복·10바이트 최대·중첩 구조체 상속·5/10바이트 오버플로 거부·절단 `EndOfStreamException`·`WireLayout` 노출·지문 변화(varint vs 고정폭, int vs long)·`MSGPROT023`(string·enum).
 
+## F16. 다중 프로토콜 스코프 (MP-F10 · 3.5.0)
+
+한 프로세스에서 서로 다른 프로토콜(모듈)이 각자의 MessageId 공간을 독립적으로 쓰는 표면. 기본 스코프는 종전 동작과 100% 동일하다.
+
+| 항목 | 스펙 |
+| ----- | ---- |
+| 표면 | `ProtocolScope`(등록·디스패치 테이블 7개 소유) · `MessageProtocolId` · `[assembly: MessageProtocolScope("id")]` · `ProtocolScopeMismatchException` |
+| 기본 스코프 | `MessageSerializer.*` 전부 `ProtocolScope.Default` 위임(구현 1개). 시그니처·바이트·지문·카탈로그·골든 **전부 불변** |
+| 격리 | 같은 wire `MessageId` 라도 스코프가 다르면 다른 CLR 타입으로 해석. object 디스패치는 호출 스코프의 테이블만 본다 |
+| 타입 소유권 | 한 CLR 타입 = 한 스코프. 두 번째 스코프가 등록하면 `ProtocolScopeMismatchException` + **`MSGPROT101`**, 발행 없음(타입·writer·reader·id 표·소유 맵 되돌림) |
+| 교차 스코프 프레임 | 디스패치 키가 없고 같은 wire id 를 가진 **유일한** 다른 스코프가 있으면 `ProtocolScopeMismatchException` + **`MSGPROT102`**(두 프로토콜 이름 포함). 예외는 `KeyNotFoundException` 파생이라 기존 catch 계약 유지 |
+| 와이어 | **불변.** 프로토콜 태그를 싣지 않는다 — 프레임은 자기 프로토콜을 말하지 않고, 어느 스코프로 읽을지는 수신 측이 정한다 |
+| 생성기 | `[assembly: MessageProtocolScope("billing")]` 가 있으면 그 어셈블리의 등록 호출을 `ProtocolScope.For("billing").Register…` 로 **호출 지점에 인라인**(모듈 이니셜라이저 순서 무관). 어트리뷰트가 없으면 종전과 **바이트 단위 동일**한 `MessageSerializer.Register…` |
+| 잘못된 id | 빈/공백 id 는 컴파일 타임 **`MSGPROT024`**(Error) + 기본 스코프 폴백(로드 시점 예외 금지) |
+| 지문 | 레이아웃 지문은 스코프와 무관하게 같다(스코프는 와이어에 없으므로) |
+| 카탈로그 | `Snapshot(scope)`·`Verify(expected, scope)`·`ProtocolIds()` 추가. `Snapshot()`·`Verify()` 는 기본 스코프. `MessageContract` 6필드·골든 스키마 불변 |
+| 버전 | **3.5.0 (minor)** — 추가형·옵트인. 파괴적 요소 없음 → 마이그레이션 불필요 |
+
+검증: `Test/MessageProtocol.Tests/ProtocolScopeTests.cs` 9건 — 런타임 방출 어셈블리 2개가 같은 wire id(`0x207EA610`)를 각자 등록해 다른 타입으로 해석, 교차 스코프 프레임 거부(`MSGPROT102`), 타입 소유 충돌(`MSGPROT101`)+상태 불변, 실패한 등록의 클레임 되돌림 후 재시도 성공, 스코프별 카탈로그·기본 카탈로그 불변, 생성기 방출문 대조(`ProtocolScope.For(…)` vs `MessageSerializer`), 지문 스코프 무관, `MSGPROT024`. 기존 482건 회귀 0(총 491, net8.0·net9.0 각각).
+
 ## 관련
 
 - [[ADR-0001-Rewrite-Bootstrap]] — 구현 전 확정 결정 (네임스페이스·테스트·순서·버전)
