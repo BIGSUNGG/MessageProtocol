@@ -1964,7 +1964,8 @@ public class GeneratorDiagnosticTests
     [Theory]
     [InlineData("public int[,] Grid { get; set; }", "MSGPROT006")]                       // rank-2 array
     [InlineData("public System.Span<int> Slice { get; set; }", "MSGPROT006")]            // ref struct member
-    [InlineData("public (int A, string B)? Pair { get; set; }", "MSGPROT006")]           // tuple
+    [InlineData("public (int A, string B)? Pair { get; set; }", "MSGPROT006")]           // nullable tuple
+    [InlineData("public (int A, string B) Pair { get; set; }", "MSGPROT006")]            // plain tuple: compiled+silently serialized in 3.3.x (N3)
     [InlineData("public System.IntPtr Handle { get; set; }", "MSGPROT006")]              // pointer-adjacent legal shape
     [InlineData("public System.Threading.Tasks.Task<int>? Task { get; set; }", "MSGPROT006")] // future-proofing member
     public void exotic_member_shapes_are_rejected_with_clean_diagnostics(string member, string expectedDiagnostic)
