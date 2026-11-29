@@ -60,19 +60,19 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 
 ## 메시지 계약 카탈로그
 
-등록된 메시지의 ID·타입·레이아웃을 런타임에 조회하는 표면. 별도 등록부는 없다 — 모든 답이 `MessageSerializer` 의 등록 테이블에서 나온다. 카탈로그는 **선언된 계약**(= 지문 상수를 가진 생성 타입, ADR-0010 §6)만 담으므로 그 범위에서는 디스패치와 어긋날 수 없고, 손수 `RegisterType` 타입·제네릭 구성은 디스패치되지만 카탈로그·드리프트 검사 대상이 아니다.
+등록된 메시지의 ID·타입·레이아웃을 런타임에 조회하는 표면. 별도 등록부는 없다 — 모든 답이 `MessageSerializer` 의 등록 테이블에서 나온다. 카탈로그는 **선언된 계약**(= 지문 상수를 가진 생성 타입, ADR-0010 §6)만 담으므로 그 범위에서는 디스패치와 어긋날 수 없고, 손수 `RegisterType` 타입은 디스패치되지만 카탈로그·드리프트 검사 대상이 아니다. 제네릭 메시지는 **open 정의 하나**가 그 계약 행이고(ClassId 0), 닫힌 구성은 같은 MessageId 를 공유하므로 별도 행을 만들지 않는다.
 
 | API | 반환 | 설명 |
 | ----- | ------ | ------ |
 | `MessageContract` (`readonly record struct`) | — | `uint MessageId`, `uint ClassId`, `MessageKind Kind`, `MessageCategory Category`, `string TypeName`, `string LayoutFingerprint` |
 | `MessageCatalog.Snapshot()` | `IReadOnlyList<MessageContract>` | 선언된 계약 전체, `MessageId` 오름차순 고정 |
-| `MessageCatalog.Contains(uint messageId)` | `bool` | 이 MessageId 가 선언된 계약인가 |
+| `MessageCatalog.Contains(uint messageId)` | `bool` | 이 MessageId 가 선언된 계약인가(제네릭 메시지는 정의 id 로 참) |
 | `MessageCatalog.GetTypeName(uint messageId)` | `string?` | 등록된 CLR 전체 이름, 없으면 `null` |
 | `MessageCatalog.Verify(IEnumerable<MessageContract> expected)` | `IReadOnlyList<string>` | 기대 스냅샷과의 차이 목록. **예외 없음** — 빈 목록이 일치. `expected` 는 선언 계약의 권위다: 여기 없는 등록은 차이로 보고하고, 같은 MessageId 를 두 번 넣는 것 자체가 오류 줄이다 |
 
 계약의 정의와 지문 규격은 [ADR-0010](../05-Decisions/ADR-0010-Layout-Fingerprint.md) 이다.
 
-- **선언된 계약만 담는다**: 생성기가 만든 `[Message]` 타입(=`LayoutFingerprint` 상수를 가진 타입)이 계약이다. `MessageSerializer.RegisterType` 으로 런타임 등록된 손수 구현 타입은 카탈로그에 나타나지 않는다. NonId 타입은 와이어에 MessageId 가 없으므로 제외한다.
+- **선언된 계약만 담는다**: 생성기가 만든 `[Message]` 타입(=`LayoutFingerprint` 상수를 가진 타입)이 계약이다. `MessageSerializer.RegisterType` 으로 런타임 등록된 손수 구현 타입은 카탈로그에 나타나지 않는다. NonId 타입은 와이어에 MessageId 가 없으므로 제외한다. 제네릭 메시지는 open 정의가 한 행으로 들어간다 — 닫힌 구성은 같은 MessageId 를 공유하고 ClassId 가 와이어에만 있으므로 행을 더하지 않는다(`MessageContract.ClassId` = 0).
 - **레이아웃 지문**: 생성기가 `public const string LayoutFingerprint = "<16 hex>";` 를 방출한다. 멤버 순서·타입·필드 삭제/추가는 지문을 바꾸고, 주석·메서드·프로퍼티 **이름**만 바뀌는 리팩터링(와이어 동일)은 바꾸지 않는다. 정확한 정규 문자열은 ADR-0010 참조.
 - **`Verify` 메시지 형식** — MessageId 와 필드 이름이 항상 들어 있다.
   `MessageId 0x20000068 LayoutFingerprint expected '780219066828d2a4' but was 'ab0a98f1165b5669'.` /
@@ -90,7 +90,7 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 | ----- | ------ |
 | `reader.DeserializeInto<T>(target)` | `MessageBufferReader` 확장. 리더의 남은 바이트를 프레임으로 보고 `target` 을 **완전 덮어쓰기**로 채운다. 리더는 값 전달이라 호출자의 위치가 움직이지 않는다 |
 | `MessageSerializer.TryDeserializeInto<T>(ref reader, target, out string? error)` | 비예외 변형. **프레임 거부**는 `false` + 사람이 읽는 사유이고 성공 시에만 `reader` 를 진행시킨다. **구성 오류**는 `false` 가 아니라 예외다 — `target` 이 null 이면 `ArgumentNullException`, populate 델리게이트가 없는 타입이면 `InvalidOperationException` |
-| `MessageSerializer.RegisterPopulate<T>(TypedPopulateRefAction<T>)` | `__PopulatePayload_` 계층에 대응하는 populate 델리게이트 등록(`TypedPopulateRefAction<T>(ref MessageBufferReader, T)`). 생성기가 모듈 이니셜라이저에서 자동 호출하고, 손수 구현 타입은 직접 호출한다. **같은 타입에 다른 델리게이트를 두 번 등록하면 `InvalidOperationException`**(같은 델리게이트 재등록은 멱등) |
+| `MessageSerializer.RegisterPopulate<T>(TypedPopulateRefAction<T>)` | `__PopulatePayload_` 계층에 대응하는 populate 델리게이트 등록(`TypedPopulateRefAction<T>(ref MessageBufferReader, T)`). 생성기가 모듈 이니셜라이저에서 자동 호출하고, 손수 구현 타입은 직접 호출한다. **다른 등록 API 와 순서 무관** — 델리게이트 등록(`RegisterHasIdMessage`·`RegisterNonIdMessage`)이 나중에 와도 이미 등록한 populate 를 덮어쓰지 않는다. **같은 타입에 다른 델리게이트를 두 번 등록하면 `InvalidOperationException`**(같은 델리게이트 재등록은 멱등) |
 
 의미론 (테스트로 고정):
 

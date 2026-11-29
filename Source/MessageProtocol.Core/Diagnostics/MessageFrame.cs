@@ -142,11 +142,9 @@ namespace MessageProtocol
                 return declaredName;
             }
 
-            // Registered but not declared (a hand-written RegisterType message, or a generic construction): dispatch works while
-            // the catalog deliberately omits it (ADR-0010 §6), so the dump names it and says what it is not.
-            bool genericFrame = header.PayloadOffset == MessageWireFormat.GenericIdHeaderSize;
-            if (MessageSerializer.TryGetRegisteredType(messageId, out Type type)
-                || (genericFrame && MessageSerializer.TryGetRegisteredGenericType(messageId, header.ClassId, out type)))
+            // Registered but not declared (a hand-written RegisterType message): dispatch works while the catalog
+            // deliberately omits it (ADR-0010 §6), so the dump names it and says what it is not.
+            if (MessageSerializer.TryGetRegisteredType(messageId, out Type type))
             {
                 return (type.FullName ?? type.Name) + " (not a declared contract)";
             }

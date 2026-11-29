@@ -172,8 +172,10 @@ public sealed class MessageFrameTests
         Assert.Contains(
             "| classId " + MessageSerializer.GetGenericClassId<GenericEnvelope<FlatMessage>>() + " | payload ",
             dump);
-        // A closed construction is registered for dispatch but is not a declared contract (ADR-0010 §6).
-        Assert.Contains("(not a declared contract)", dump);
+        // The declaration is the declared contract for the MessageId, so the dump names it (the construction is
+        // identified by the classId beside it), and "not a declared contract" no longer applies to generic frames.
+        Assert.Contains("(" + typeof(GenericEnvelope<>).FullName + ")", dump);
+        Assert.DoesNotContain("(not a declared contract)", dump);
 
         Assert.Equal(
             "frame 0 byte(s) | unreadable: Frame is empty; a message frame needs at least a header byte.",

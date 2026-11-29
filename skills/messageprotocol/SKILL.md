@@ -160,7 +160,7 @@ Choose the **generic** path when the static type is known (fastest, no boxing); 
 
 **Layout fingerprint.** The generator emits `public const string LayoutFingerprint = "<16 hex>";` on every generated message type — SHA-256 (first 8 bytes) of a canonical string over the root type plus every reachable graph type, in declaration kind + wire member order. A member reorder, type change, or field add/remove changes it; a comment, extra method, renamed member, or field↔property swap does **not** (wire identical). Spec: `Document/05-Decisions/ADR-0010-Layout-Fingerprint.md`.
 
-**Only declared contracts appear**: generated `[Message]` types (those carrying the constant). Types registered at runtime through `RegisterType` and `NonId` messages (no wire MessageId) are not contracts.
+**Only declared contracts appear**: generated `[Message]` types (those carrying the constant). Types registered at runtime through `RegisterType` and `NonId` messages (no wire MessageId) are not contracts. A generic message appears once as its open declaration (`ClassId` 0); its closed constructions share that MessageId and add no row — the ClassId exists only on the wire.
 
 **Drift gate (this repo).** `Test/MessageProtocol.Tests/Contracts/message-catalog.json` is the checked-in golden; the test compares it byte-for-byte against `Snapshot()` serialization and names the MessageId and field that changed. Regenerate only with `scripts/update-contract-snapshot --update` and review the diff — that diff is the contract change. Never hand-edit the JSON.
 
@@ -172,7 +172,7 @@ Choose the **generic** path when the static type is known (fastest, no boxing); 
 | ---- | --- |
 | `reader.DeserializeInto(target)` | Fill an object you already own. The reader struct is passed by value — your position does not move |
 | `MessageSerializer.TryDeserializeInto(ref reader, target, out string? error)` | Same, non-throwing; the reader advances only when the frame is accepted |
-| `MessageSerializer.RegisterPopulate<T>(populate)` | Hand-written type: supply the populate delegate yourself (`TypedPopulateRefAction<T>(ref MessageBufferReader, T)`) |
+| `MessageSerializer.RegisterPopulate<T>(populate)` | Hand-written type: supply the populate delegate yourself (`TypedPopulateRefAction<T>(ref MessageBufferReader, T)`). Order-independent with the other registration APIs — a later delegate registration keeps it |
 
 - Complete overwrite, never a merge: a `null` reference member becomes `null`; nothing of the previous payload survives.
 - A member already holding a `List<T>` is cleared and refilled in place (same instance, no reallocation). Arrays are replaced; nested objects are always new instances — the wire carries no object identity.

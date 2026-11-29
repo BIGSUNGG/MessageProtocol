@@ -132,6 +132,22 @@ namespace MessageProtocol.Tests.Contracts
         }
 
         [Fact]
+        public void A_Generic_Message_Definition_Is_One_Declared_Contract_For_All_Constructions()
+        {
+            // MP-ARCH-007: the declaration is the generated, fingerprinted type (ADR-0010 §6), so it is a declared
+            // contract even though only its closed constructions dispatch; ClassId lives on the wire, not in the key.
+            uint messageId = GenericEnvelope<FlatMessage>.MessageId;
+
+            Assert.True(MessageCatalog.Contains(messageId));
+            Assert.Equal(typeof(GenericEnvelope<>).FullName, MessageCatalog.GetTypeName(messageId));
+
+            MessageContract contract = Assert.Single(MessageCatalog.Snapshot(), candidate => candidate.MessageId == messageId);
+            Assert.Equal(0u, contract.ClassId);
+            Assert.Equal(typeof(GenericEnvelope<>).FullName, contract.TypeName);
+            Assert.Equal(GenericEnvelope<FlatMessage>.LayoutFingerprint, contract.LayoutFingerprint);
+        }
+
+        [Fact]
         public void Verify_Reports_ADuplicate_MessageId_In_The_Expected_Snapshot()
         {
             IReadOnlyList<MessageContract> snapshot = MessageCatalog.Snapshot();

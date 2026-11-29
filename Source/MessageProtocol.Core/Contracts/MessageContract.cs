@@ -9,7 +9,7 @@ namespace MessageProtocol
     /// </para>
     /// </summary>
     /// <param name="MessageId">Composed wire MessageId (header byte + 24-bit id value) — the same value the generated serializer writes.</param>
-    /// <param name="ClassId">Generic construction ClassId (1..0xFFFFFF); 0 for non-generic messages.</param>
+    /// <param name="ClassId">Generic construction ClassId (1..0xFFFFFF); 0 for non-generic messages and for the generic declaration row, which represents every construction of that message.</param>
     /// <param name="Kind">Declared message kind decoded from the MessageId header flags.</param>
     /// <param name="Category">Category nibble decoded from the MessageId header byte.</param>
     /// <param name="TypeName">CLR full name of the registered message type (<c>Namespace.Type</c>, nested types with <c>+</c>).</param>

@@ -2,6 +2,14 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-29 (5) (라운드 3 · MP-ARCH-006·007 수정)
+
+- **`RegisterPopulate` 가 델리게이트 등록에 지워지던 문제(MP-ARCH-006)** — `MessageSerializer` 의 Prefill 회복 블록이 `SerializerCache<T>.Populate = populate;` 로 써서, populate 를 **먼저** 등록한 손수 구현 타입이 `RegisterHasIdMessage`/`RegisterNonIdMessage` 를 나중에 거치면 populate 가 `null` 로 덮였다(반대 순서만 동작). `populate ?? SerializerCache<T>.Populate` 로 고쳐 두 등록 API 가 순서 무관해졌다. `DeserializeIntoTests` 에 양방향 순서 테스트 2건(`RegisterPopulate_Before_Delegate_Registration_Keeps_The_Registered_Populate`·`Delegate_Registration_Before_RegisterPopulate_Keeps_The_Registered_Populate`) 추가 — 되돌리면 전자만 실패한다.
+- **제네릭 메시지가 카탈로그·드리프트 게이트 밖에 있던 문제(MP-ARCH-007)** — `RegisterGenericConstruction<T>` 이 `_registeredMessageIds` 를 채우지 않아 open 정의(``GenericEnvelope`1`` 등)가 `Contains`/`GetTypeName`/`Snapshot` 에서 사라졌고, 그 레이아웃 드리프트는 조용히 통과했다. 정의 타입을 `TryAdd` 로 등록하고 실패 시 롤백하게 했다 → 제네릭 메시지는 **정의 1행**(`ClassId` 0)으로 계약이 되고, 닫힌 구성은 같은 MessageId 를 공유하므로 행을 더하지 않는다(ClassId 는 와이어에만). `MessageContract.ClassId`·`MessageCatalog`·`MessageFrame.ResolveTypeName`(중복 폴백 제거) 문서/코드 동기화, `MessageCatalogTests.A_Generic_Message_Definition_Is_One_Declared_Contract_For_All_Constructions` 추가. `Dump_Explains_AGeneric_Frame_Construction_And_A_Broken_Frame` 는 이제 `(not a declared contract)` 를 기대하지 않고 정의 타입 이름을 기대한다.
+- **골든 37 → 40** — `scripts/update-contract-snapshot --update` 만으로 갱신(추가 3행, 기존 행 불변): 120 ``GenericEnvelope`1`` `c2a9d0fb2ec69d68`, 121 ``GenericDuo`2`` `b75799f4e5a3dc7f`, 3427352 ``AutoGenericEnvelope`1`` `e67a7d41a677e77b`. `[GenericMessage]` 가 없는 ``UnregisteredGeneric`1`` 은 종전대로 제외. 이빨 확인: ① 등록 `TryAdd` 를 지우면 골든 테스트가 세 행을 "not registered in this process" 로 잡고 새 카탈로그 테스트가 실패, ② ``GenericEnvelope<T>`` 에 멤버를 잠시 추가하면 `MessageId 0x00000078 LayoutFingerprint expected 'c2a9d0fb2ec69d68' but was '91a00da457a224ff'` 로 실패(수정 전에는 이 변화가 보이지 않았다).
+- **문서** — `Public-API`·`Feature-Spec` F11/F12·`ADR-0010` §6·`README`·`skills/messageprotocol/SKILL.md` 에 제네릭 정의 행 규칙과 `RegisterPopulate` 순서 무관성을 명시(SDK 스킬은 공개 동작 변경 트리거).
+- **테스트** — 429 → **432**(net8.0·net9.0 각각, 실패 0·건너뜀 0), 빌드 경고 0·오류 0.
+
 ## 2026-11-29 (4) (라운드 2 · 리뷰 지적 해소 — F01/F02/F05 문서·계약 정합)
 
 - **카탈로그 = 선언된 계약 한정(F01-1·F01-3)** — `MessageCatalog` 클래스 요약·`Snapshot()` 요약·`Public-API` 를 "지문 상수를 가진 생성 타입만" 으로 한정했다. 런타임 `RegisterType` 손수 타입과 닫힌 제네릭 구성은 디스패치만 되고 카탈로그·`Verify` 대상이 아니다(ADR-0010 §6 이 이미 정한 의도, **ADR 개정 없음**). 생성 계약과 손수 등록이 함께 등록된 프로세스에서 둘이 섞이지 않음을 `A_HandWritten_Runtime_Registration_Dispatches_But_Stays_Out_Of_The_Catalog` 가 고정한다.

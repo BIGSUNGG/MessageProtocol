@@ -6,9 +6,10 @@ namespace MessageProtocol
     /// <summary>
     /// Read-only view over the declared message contracts the serializer already holds. There is no second registry:
     /// every answer comes from <c>MessageSerializer</c>'s registration tables, so for a declared contract the catalog
-    /// can never disagree with dispatch. A hand-written type registered at runtime through <c>RegisterType</c>, and a
-    /// generic construction, still dispatch but are not declared contracts (ADR-0010 §6), so the catalog leaves them
-    /// out.
+    /// can never disagree with dispatch. A hand-written type registered at runtime through <c>RegisterType</c> still
+    /// dispatches but is not a declared contract (ADR-0010 §6), so the catalog leaves it out. A generic message is
+    /// represented once, by its open declaration (the construction registration publishes it); closed constructions
+    /// share that MessageId and add no row — their ClassId lives on the wire, not in the catalog key.
     /// </summary>
     public static class MessageCatalog
     {
@@ -17,9 +18,10 @@ namespace MessageProtocol
         /// <summary>
         /// All id-bearing declared contracts, sorted by <see cref="MessageContract.MessageId"/> ascending. A message is a
         /// declared contract when its type carries the generated <c>LayoutFingerprint</c>; a hand-written
-        /// <c>RegisterType</c> registration and a generic construction dispatch but are not declared contracts, so they
-        /// are absent here. NonId messages are excluded too: they have no MessageId on the wire and therefore no catalog
-        /// key.
+        /// <c>RegisterType</c> registration dispatches but is not a declared contract, so it is absent here. A generic
+        /// message appears as its open declaration with <see cref="MessageContract.ClassId"/> 0 — the closed constructions
+        /// share that MessageId and are not separate rows. NonId messages are excluded too: they have no MessageId on the
+        /// wire and therefore no catalog key.
         /// </summary>
         public static IReadOnlyList<MessageContract> Snapshot()
         {
@@ -131,7 +133,8 @@ namespace MessageProtocol
         /// The declared contracts: id-bearing registrations whose type carries the generated
         /// <c>LayoutFingerprint</c>. <c>RegisterType</c> can register a hand-written type at runtime (the test
         /// fixtures do), and such a type is not a declared contract — including it would make the catalog depend on
-        /// which code happened to run first.
+        /// which code happened to run first. Generic constructions add their open declaration (a generated type with
+        /// the fingerprint constant), so the declaration is the drift-gated row for every construction.
         /// </summary>
         static IEnumerable<KeyValuePair<uint, Type>> DeclaredRegistrations()
         {

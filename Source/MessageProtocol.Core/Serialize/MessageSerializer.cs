@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Linq;
 using System.Reflection;
@@ -172,6 +172,7 @@ namespace MessageProtocol.Serialize
             bool classIdRecorded = false;
             bool writerRegistered = false;
             bool readerRegistered = false;
+            bool definitionRegistered = false;
             try
             {
                 // Publication order: classId → writer → reader. The generated write path reads GetGenericClassId<T>;
@@ -180,6 +181,11 @@ namespace MessageProtocol.Serialize
                 // Publishing classId first guarantees it is visible the moment the writer is.
                 _genericClassIds[typeof(T)] = classId;
                 classIdRecorded = true;
+
+                // The open declaration is the declared contract row for a generic message (ADR-0010 §6): every closed
+                // construction shares its MessageId, so the row is added once (TryAdd) and carries ClassId 0.
+                Type definitionType = typeof(T).IsGenericType ? typeof(T).GetGenericTypeDefinition() : typeof(T);
+                definitionRegistered = _registeredMessageIds.TryAdd(messageId, definitionType);
 
                 RegisterWriterInvoker(typeof(T), static (object m, ref MessageBufferWriter w) => Serialize((T)m, ref w));
                 writerRegistered = true;
@@ -192,6 +198,7 @@ namespace MessageProtocol.Serialize
             {
                 if (readerRegistered) TryRemoveGenericReaderInvoker(messageId, classId);
                 if (writerRegistered) TryRemoveWriterInvoker(typeof(T));
+                if (definitionRegistered) _registeredMessageIds.TryRemove(messageId, out _);
                 if (classIdRecorded) _genericClassIds.TryRemove(typeof(T), out _);
                 _registeredTypes.TryRemove(typeof(T), out _);
                 throw;
