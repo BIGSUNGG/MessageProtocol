@@ -2,6 +2,15 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-29 (7) (라운드 4 · MP-ARCH-008·010 수정)
+
+- **제네릭 구성 ClassId 가 레이아웃 지문 밖이던 문제(MP-ARCH-008)** — 카탈로그 행의 ClassId 는 정의를 열린 정의로 조회해 항상 0 이고 지문 정규 문자열에도 ClassId 가 없어서, `[GenericMessage(ClassId=1→7)]` 처럼 재번호해도 카탈로그·`Verify`·골든이 조용히 통과했다. 그 조합은 `(MessageId, ClassId)` 라우팅 키가 상대 피어와 어긋나 프레임이 배달되지 않는다. 지문을 **비파괴적으로** 확장했다: 등록되는 구성이 있는 제네릭 선언의 루트 섹션에 종류 키워드 뒤 `|constructions:<ClassId,…>`(오름차순, 선언부·별도 캐리어 어디에 붙은 `[GenericMessage]` 든 그 선언으로 등록되는 것 전체)를 넣는다. `GenericConstruction.CollectConstructionConflicts` 가 이미 판정한 등록 가능 구성에서 집합을 모아 `MessageCodeGenerator` → `TryEmit` → `Define.Emit` → `LayoutFingerprint.Compute` 로 넘긴다. 행 키는 종전대로 MessageId 하나다.
+- **골든 재생성** — `scripts/update-contract-snapshot --update` 로 40행 중 3행 지문만 갱신: 120 ``GenericEnvelope`1`` `c2a9d0fb2ec69d68`→`bf3e423f7c39860b`, 121 ``GenericDuo`2`` `b75799f4e5a3dc7f`→`59fea13d787674ea`, 3427352 ``AutoGenericEnvelope`1`` `e67a7d41a677e77b`→`8431ef18fc678814`. 제네릭이 아닌 37행·MessageId·ClassId 는 불변.
+- **게이트 이빨 확인** — `LayoutFingerprintTests.construction_class_id_renumbering_alters_the_fingerprint` 1건 추가: 같은 페이로드에서 선언 속성 재번호(1→7)와 **캐리어** 속성 재번호(3→9)가 각각 지문을 바꾼다(캐리어 수집까지 고정). 되돌림 프로브: `LayoutFingerprint` 의 constructions 블록을 제거하면 이 테스트와 `MessageCatalogTests.Snapshot_Matches_Golden_Contract_File` 이 **둘 다** 실패하고, 복구하면 통과한다.
+- **populate 델리게이트 예외가 프레임 거부로 오인되던 문제(MP-ARCH-010)** — `TryDeserializeInto` 의 `IsFrameRejection` 이 `ArgumentException` 을 프레임 거부로 취급해서, 손수 `RegisterPopulate` 델리게이트의 `ArgumentException`(구성 결함)이 `false` 로 삼켜지고 유효 프레임이 조용히 버려졌다. `populate!` 호출 구간만 분리 try 로 감싸 `ArgumentException` 을 `InvalidOperationException("populate delegate for '<타입>' failed: <원문>", 원예외)` 로 드러낸다. `false` 는 프레임 거부 전용이라는 기존 계약(`Public-API`)과 이제 코드가 일치한다. 빈 프레임 가드의 `ArgumentException` 은 구간 밖이라 종전대로 `false` 다.
+- **테스트·문서** — `DeserializeIntoTests.TryDeserializeInto_Reports_A_Throwing_Populate_Delegate_As_A_Configuration_Error` 추가(총 16→17건). 되돌림 프로브: 분리 try 를 지우면 이 테스트만 실패. `Public-API`·`Feature-Spec` F11/F12·`ADR-0010` §2/§3·`README`·`skills/messageprotocol/SKILL.md` 동기화.
+- **게이트** — 빌드 경고 0·오류 0, 테스트 434(net8.0·net9.0 각각, 실패 0·건너뜀 0). 코드 6파일 + 테스트 3파일 + 골든 1파일 + 문서 6파일.
+
 ## 2026-11-29 (6) (라운드 3 · 리뷰 NOTE 해소)
 
 - **카탈로그 제약 문서화(NOTE-1)** — 서로 다른 두 제네릭 선언이 같은 MessageId 를 쓰는 조합은 생성기가 진단하지 않고, 카탈로그는 MessageId 를 키로 쓰므로 한 행만 남는다(먼저 등록한 정의가 승자, 모듈 초기화 실행 순서 의존). 그 정의의 프레임도 `MessageFrame.FormatDump` 가 행이 가리키는 정의 이름으로 인쇄한다. 이번 라운드는 **비파괴 원칙**에 따라 동작을 바꾸지 않았다 — 생성기 가드(`MSGPROT014` 승격)는 지금 컴파일되는 조합(같은 MessageId·다른 ClassId)을 빌드 실패로 만드는 파괴적 변경이므로 별도 ADR 결정 사항으로 기록만 했다. `Feature-Spec` F11 새 행·`Public-API`·`ADR-0010` §6·`README`·`skills/messageprotocol/SKILL.md` 에 명시.
