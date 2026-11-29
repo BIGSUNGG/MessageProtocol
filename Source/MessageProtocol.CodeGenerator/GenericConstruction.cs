@@ -258,7 +258,7 @@ namespace MessageProtocol.CodeGenerator
                     // The declaration's ClassId set is part of its layout fingerprint (MP-ARCH-008): a renumbered
                     // ClassId keeps every payload byte identical but changes the (MessageId, ClassId) routing key.
                     // Only registered shapes count — the same gate as the runtime-key check above.
-                    conflicts.AddConstructionClassId(construction.OriginalDefinition, classId);
+                    conflicts.AddConstructionClassId(construction.OriginalDefinition, classId, construction);
                 }
             }
         }
@@ -468,8 +468,12 @@ namespace MessageProtocol.CodeGenerator
         /// <summary>Assembled generic runtime key (MessageId, ClassId) → generic declarations using that key (registered shapes only).</summary>
         readonly Dictionary<(uint MessageId, uint ClassId), List<INamedTypeSymbol>> _genericRuntimeKeyOwners = new();
 
-        /// <summary>Generic declaration → ClassIds declared for it by any carrier, ascending (registered shapes only).</summary>
-        readonly Dictionary<INamedTypeSymbol, SortedSet<uint>> _constructionClassIds = new(SymbolEqualityComparer.Default);
+        /// <summary>
+        /// Generic declaration → (ClassId → closed construction) declared for it by any carrier, ascending by ClassId
+        /// (registered shapes only). The construction travels with the ClassId: the fingerprint must catch a ClassId
+        /// swap between two constructions, which a bare ClassId set cannot see (MP-ARCH-012).
+        /// </summary>
+        readonly Dictionary<INamedTypeSymbol, SortedDictionary<uint, INamedTypeSymbol>> _constructionClassIds = new(SymbolEqualityComparer.Default);
 
         internal void AddDuplicateConstruction(INamedTypeSymbol construction) => _duplicateConstructions.Add(construction);
         internal void AddCollidedId((INamedTypeSymbol Declaration, uint ClassId) key) => _collidedIds.Add(key);
@@ -484,22 +488,33 @@ namespace MessageProtocol.CodeGenerator
             owners.Add(type);
         }
 
-        internal void AddConstructionClassId(INamedTypeSymbol declaration, uint classId)
+        internal void AddConstructionClassId(INamedTypeSymbol declaration, uint classId, INamedTypeSymbol construction)
         {
-            if (!_constructionClassIds.TryGetValue(declaration, out var classIds))
+            if (!_constructionClassIds.TryGetValue(declaration, out var constructions))
             {
-                classIds = new SortedSet<uint>();
-                _constructionClassIds[declaration] = classIds;
+                constructions = new SortedDictionary<uint, INamedTypeSymbol>();
+                _constructionClassIds[declaration] = constructions;
             }
-            classIds.Add(classId);
+            constructions[classId] = construction;
         }
 
-        /// <summary>ClassIds of the constructions registered against <paramref name="declaration"/> in ascending order; empty when none.</summary>
-        public IReadOnlyList<uint> GetConstructionClassIds(INamedTypeSymbol declaration)
+        /// <summary>
+        /// (ClassId, closed construction) pairs registered against <paramref name="declaration"/>, ascending by ClassId;
+        /// empty when none.
+        /// </summary>
+        public IReadOnlyList<(uint ClassId, INamedTypeSymbol Construction)> GetConstructions(INamedTypeSymbol declaration)
         {
-            return _constructionClassIds.TryGetValue(declaration, out var classIds)
-                ? new List<uint>(classIds)
-                : Array.Empty<uint>();
+            if (!_constructionClassIds.TryGetValue(declaration, out var constructions))
+            {
+                return Array.Empty<(uint, INamedTypeSymbol)>();
+            }
+
+            var pairs = new List<(uint, INamedTypeSymbol)>(constructions.Count);
+            foreach (var pair in constructions)
+            {
+                pairs.Add((pair.Key, pair.Value));
+            }
+            return pairs;
         }
 
         /// <summary>Ignores duplicate additions of the same declaration (the per-key owner list behaves like a set).</summary>

@@ -188,6 +188,35 @@ public sealed class LayoutFingerprintTests
         Assert.NotEqual(classIdOne, carrierRenumbered);
     }
 
+    [Fact]
+    public void construction_class_id_rewiring_alters_the_fingerprint()
+    {
+        // MP-ARCH-012: swapping the ClassIds of two constructions leaves the ClassId *set* identical, so the old
+        // set-only token passed every gate while every (MessageId, ClassId) routing key changed meaning. The pair
+        // (ClassId, construction) is the contract: same set, different mapping must read as drift.
+        string baseline = Fingerprint("""
+            [Message(MessageKind.Standalone, 5000)]
+            [GenericMessage(typeof(Envelope<int>), ClassId = 1)]
+            [GenericMessage(typeof(Envelope<string>), ClassId = 2)]
+            public partial class Envelope<T>
+            {
+                public T? Value { get; set; }
+            }
+            """);
+
+        string swapped = Fingerprint("""
+            [Message(MessageKind.Standalone, 5000)]
+            [GenericMessage(typeof(Envelope<int>), ClassId = 2)]
+            [GenericMessage(typeof(Envelope<string>), ClassId = 1)]
+            public partial class Envelope<T>
+            {
+                public T? Value { get; set; }
+            }
+            """);
+
+        Assert.NotEqual(baseline, swapped);
+    }
+
     static string Fingerprint(string source)
     {
         var compilation = CreateCompilation(Header + source + Footer);

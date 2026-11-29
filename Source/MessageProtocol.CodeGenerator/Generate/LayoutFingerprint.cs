@@ -14,8 +14,10 @@ namespace MessageProtocol.CodeGenerator.Generate
     /// Canonical string: one section per type, sections separated by <c>#</c>. A section is
     /// <c>종류|타입:컬렉션형:제네릭인자;…</c> — the declaration kind, then every wire member in payload order
     /// (base chain first, declaration order within a type). A generic declaration's root section also carries
-    /// <c>|constructions:1,2,3</c> — the ClassIds of the constructions registered against it — because the ClassId half
-    /// of the runtime routing key is not a payload byte but is still a contract. The root type's section comes first,
+    /// <c>|constructions:1:Ns.Envelope&lt;int&gt;,2:…</c> — each construction registered against it with its ClassId —
+    /// because the ClassId half of the runtime routing key is not a payload byte but is still a contract, and the
+    /// pairing matters: swapping the ClassIds of two constructions leaves the set unchanged while rerouting frames
+    /// (MP-ARCH-012). The construction type is shown, so renaming it also changes the fingerprint. The root type's section comes first,
     /// followed by each reachable nested type in ascending type-name order, so a nested member change also changes the
     /// root fingerprint (nested payload bytes belong to the root frame).
     /// </para>
@@ -72,19 +74,21 @@ namespace MessageProtocol.CodeGenerator.Generate
 
             sb.Append(TypeDeclarationKindHelper.GetDeclarationKeyword(typeMeta.DeclarationKind));
 
-            var constructionClassIds = conflicts?.GetConstructionClassIds(typeMeta.Symbol);
-            if (constructionClassIds != null && constructionClassIds.Count > 0)
+            var constructions = conflicts?.GetConstructions(typeMeta.Symbol);
+            if (constructions != null && constructions.Count > 0)
             {
                 // ClassId is the second half of the (MessageId, ClassId) routing key: renumbering a construction keeps
-                // every payload byte identical yet stops the peer's frames from being delivered (MP-ARCH-008).
+                // every payload byte identical yet stops the peer's frames from being delivered (MP-ARCH-008). The pair
+                // carries the construction too, so a ClassId swap between two constructions is drift as well (MP-ARCH-012).
                 sb.Append("|constructions:");
-                for (int i = 0; i < constructionClassIds.Count; i++)
+                for (int i = 0; i < constructions.Count; i++)
                 {
                     if (i > 0)
                     {
                         sb.Append(',');
                     }
-                    sb.Append(constructionClassIds[i]);
+                    sb.Append(constructions[i].ClassId).Append(':');
+                    sb.Append(constructions[i].Construction.ToDisplayString(TypeFormat));
                 }
             }
 

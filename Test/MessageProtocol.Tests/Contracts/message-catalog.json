@@ -5,7 +5,7 @@
     "kind": "Standalone",
     "category": "Category0",
     "typeName": "MessageProtocol.Tests.Fixtures.GenericEnvelope`1",
-    "layoutFingerprint": "bf3e423f7c39860b"
+    "layoutFingerprint": "cebd7c6f1d876fcf"
   },
   {
     "messageId": 121,
@@ -13,7 +13,7 @@
     "kind": "Standalone",
     "category": "Category0",
     "typeName": "MessageProtocol.Tests.Fixtures.GenericDuo`2",
-    "layoutFingerprint": "59fea13d787674ea"
+    "layoutFingerprint": "2f217e9662c81970"
   },
   {
     "messageId": 3427352,
@@ -21,7 +21,7 @@
     "kind": "Standalone",
     "category": "Category0",
     "typeName": "MessageProtocol.Tests.Fixtures.AutoGenericEnvelope`1",
-    "layoutFingerprint": "8431ef18fc678814"
+    "layoutFingerprint": "89e1a0ef0cfda85c"
   },
   {
     "messageId": 536871012,
