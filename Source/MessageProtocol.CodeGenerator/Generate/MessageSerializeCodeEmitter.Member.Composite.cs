@@ -23,8 +23,9 @@ namespace MessageProtocol.CodeGenerator.Generate
         /// <para>
         /// String keys/elements use <c>StringComparer.Ordinal</c>: <c>Comparer&lt;string&gt;.Default</c> is culture-sensitive, so
         /// the same data would sort differently on two machines with different cultures. Every other type uses
-        /// <c>Comparer&lt;T&gt;.Default</c> — the type's own <c>IComparable</c>, which is culture-free for numbers, enums and
-        /// structs, and the only ordering a user-defined key can define anyway.
+        /// <c>Comparer&lt;T&gt;.Default</c> — the type's own <c>IComparable</c>. That is culture-independent for numbers and
+        /// enums; a user-defined struct's <c>CompareTo</c> may itself be culture-sensitive, so such a key type owes a
+        /// culture-independent comparison if peers must agree.
         /// </para>
         /// <para>
         /// Two keys that compare equal (a user-defined <c>CompareTo</c> that collapses distinct values) have no defined

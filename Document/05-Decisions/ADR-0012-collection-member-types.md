@@ -38,7 +38,7 @@ Accepted (2026-11-29) — 구현 MP-F08, 버전 3.4.0 (minor)
 
 - **Dictionary**: 엔트리를 **키 오름차순**으로 정렬해 기록한다.
 - **HashSet**: 요소를 **오름차순**으로 정렬해 기록한다.
-- 비교자는 키/요소 타입이 `string` 이면 **`StringComparer.Ordinal`**, 그 밖에는 **`Comparer<T>.Default`** 다. 문자열에 culture 비교를 쓰면 같은 데이터가 로캘에 따라 다른 바이트가 되므로(터키어 i, 정규화 차이) 문화권 독립 비교를 계약으로 고정한다.
+- 비교자는 키/요소 타입이 `string` 이면 **`StringComparer.Ordinal`**, 그 밖에는 **`Comparer<T>.Default`** 다. 문자열에 culture 비교를 쓰면 같은 데이터가 로캘에 따라 다른 바이트가 되므로(터키어 i, 정규화 차이) 문화권 독립 비교를 계약으로 고정한다. 비문자열 키는 타입 자신의 `IComparable` 을 따르므로(숫자·enum 은 문화권 독립), 사용자 struct 의 `CompareTo` 가 문화권 의존이면 피어 간 바이트 일치 책임은 그 키 타입에 있다.
 - 정렬 결과 **비교자가 같다고 판정한 서로 다른 키(또는 요소)가 있으면 쓰기에서 `InvalidOperationException`** 이다. 조용히 아무 순서나 쓰면 "결정적"이라는 계약이 거짓이 되고, 프레임이 프로세스마다 달라진다. 메시지: `Dictionary '<member>' has two keys that compare equal under the wire ordering comparer…`.
 - **읽기에서 중복 키는 마지막 값이 이긴다**(`dict[key] = value`). Set 의 중복 요소는 `Add` 로 자연히 합쳐진다. 이 규칙은 테스트로 고정했다(`duplicate_keys_on_the_wire_keep_the_last_value`, `duplicate_set_elements_collapse`).
 - 키는 **정렬 가능**해야 한다: `IComparable<T>` 를 구현한 타입, 정렬 가능한 프리미티브·enum, 또는 그 널러블. 그 밖(배열, 비교 불가능한 클래스/구조체)은 컴파일 타임 **`MSGPROT022`**(Error)로 거부한다 — 런타임 예외로 미루지 않는다.
