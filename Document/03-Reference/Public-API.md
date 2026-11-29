@@ -78,8 +78,8 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 
 | API | 설명 |
 | ---- | ------ |
-| `ReadVarInt()` / `ReadVarUInt()` | 4번째 바이트에 값 폭을 넘는 비트(> `0x0F`) 또는 5번째에도 계속 비트 → `InvalidDataException` |
-| `ReadVarLong()` / `ReadVarULong()` | 10번째 바이트에 값 폭을 넘는 비트(> `0x01`) 또는 11번째 → `InvalidDataException` |
+| `ReadVarInt()` / `ReadVarUInt()` | 5번째 바이트(index 4)의 값이 `0x0F` 초과(상위 4비트 또는 계속 비트) → `InvalidDataException` |
+| `ReadVarLong()` / `ReadVarULong()` | 10번째 바이트(index 9)의 값이 `0x01` 초과(계속 비트 포함) → `InvalidDataException` |
 | `ReadCollectionLength()` | `int32` 접두사를 읽어 `-1`(null)·유효 개수를 돌려준다. 음수(≠-1) 또는 `MaxCollectionLength` 초과 → `InvalidDataException` |
 | `MessageBufferReader(span, maxNestingDepth, maxCollectionLength)` | 개수 상한을 리더 단위로 조정 (`0` 이하 → `ArgumentOutOfRangeException`) |
 | `DefaultMaxCollectionLength` / `MaxCollectionLength` | 기본 상한 `1_000_000` 과 인스턴스 상한 |
