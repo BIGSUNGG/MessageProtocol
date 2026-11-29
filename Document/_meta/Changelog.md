@@ -2,6 +2,17 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-29 (8) (라운드 5 · MP-ARCH-012·013·014 수렴 수정)
+
+- **집합 해시가 재배선을 놓치던 문제(MP-ARCH-012)** — 지문의 `|constructions:` 토큰이 ClassId **집합**만 담아, 두 구성의 ClassId 를 맞바꾸면 집합이 그대로라 카탈로그·`Verify`·골든이 모두 통과하면서 모든 `(MessageId, ClassId)` 라우팅 의미가 바뀌었다. 정규 문자열을 `|constructions:<ClassId>:<구성 타입 표시>` 쌍(ClassId 오름차순)으로 바꾸고, `GenericConstruction` 의 충돌 표를 `SortedDictionary<uint, INamedTypeSymbol>` 로 바꿔 선언별 `GetConstructions` 가 (ClassId, 닫힌 구성) 쌍을 돌려주게 했다. 이제 재번호와 재배선이 모두 드리프트다. 구성 **타입 이름** 리네임도 지문을 바꾼다(와이어 동일 — 의도된 보수적 드리프트, ADR-0010 §3).
+- **골든 재생성** — `scripts/update-contract-snapshot --update` 로 40행 중 3행 지문만 갱신: 120 ``GenericEnvelope`1`` `bf3e423f7c39860b`→`cebd7c6f1d876fcf`, 121 ``GenericDuo`2`` `59fea13d787674ea`→`2f217e9662c81970`, 3427352 ``AutoGenericEnvelope`1`` `8431ef18fc678814`→`89e1a0ef0cfda85c`. MessageId·ClassId·비제네릭 37행 불변.
+- **게이트 이빨** — `LayoutFingerprintTests.construction_class_id_rewiring_alters_the_fingerprint` 추가: 같은 두 구성의 ClassId 1·2 를 2·1 로 맞바꾸면 지문이 달라진다. 되돌림 프로브: ClassId 만 출력하게 되돌리면 이 테스트와 `Snapshot_Matches_Golden_Contract_File` 이 둘 다 실패한다.
+- **문서가 코드보다 넓던 주장 정정(MP-ARCH-013)** — 문서 3곳(`Feature-Spec` F11·`Public-API`·`ADR-0010`)의 “캐리어 어디에 붙었든” 을 “**같은 컴파일 단위**의 캐리어” 로 좁히고, 크로스 어셈블리 재번호는 선언 어셈블리 지문·DLL 을 바꾸지 않아 이 게이트가 잡지 못하며 런타임 `GetGenericClassId` 맵 대조가 필요하다고 명시했다. 실측: A 지문 `f7e77ffff5f01c96`·A.dll md5 `debf59a192df0cd6916ff18aea2c1768` 이 B 캐리어 ClassId 5→6 에서 불변이고 `GetGenericClassId<Envelope<Foo>>()` 만 5→6 으로 바뀌었다(2-어셈블리 프로브).
+- **중첩 디스패치 프레임 절단이 구성 오류로 둔갑하던 회귀(MP-ARCH-014)** — 라운드 4 의 MP-ARCH-010 수정이 `populate` 의 `ArgumentException` 을 구성 오류로 승격했는데, 생성 populate 가 추상/타입 매개변수 멤버에서 호출하는 `DeserializeFromReader` 가 **짧은 헤더**를 `ArgumentException` 으로 던져 프레임 절단이 `InvalidOperationException` 으로 새어 나갔다. 와이어 내용 부족(빈 reader·짧은 id/제네릭 헤더)을 `InvalidDataException` 으로 재분류하고(루트 `byte[]` 빈 입력은 종전대로 진입 오류 `ArgumentException`), `TryDeserializeInto` 는 이를 `false` 로 남긴다. 프로브: `CommandEnvelope`·`SharedDispatchConcreteHost` 의 모든 절단 길이에서 예외 누출 0.
+- **테스트** — `DeserializeIntoTests.TryDeserializeInto_Rejects_Truncation_Inside_Nested_Dispatch_As_A_Frame`(두 픽스처 전 길이 스윕), `DeserializeFromReader_Classifies_A_Short_Header_As_A_Bad_Frame`, `DispatchTests.too_short_id_data_throws` 기대값 `InvalidDataException` 으로 변경. 434→**437**. 되돌림 프로브 3건: (1) constructions 타입 제거 → 012 테스트·골든 실패, (2) 와이어 절단을 `ArgumentException` 으로 복구 → 014 테스트 2건 실패, (3) 크로스 어셈블리 캐리어 재번호 → 지문·DLL 불변(문서 주장 검증).
+- **문서** — `Feature-Spec` F11(지문 규격·카탈로그 범위·범위 한계)·F12(실패 계약·측정 19건), `Public-API`(지문·`TryDeserializeInto`·`DeserializeFromReader`·진입 분류), `ADR-0010` §2/§3 + 크로스 컴파일 한계 절, `README`, `skills/messageprotocol/SKILL.md`, 본 Changelog.
+- **게이트** — `dotnet build MessageProtocol.sln -c Release` 경고 0·오류 0, `dotnet test MessageProtocol.sln -c Release --no-build` net8.0·net9.0 각각 437 통과·실패 0·건너뜀 0.
+
 ## 2026-11-29 (7) (라운드 4 · MP-ARCH-008·010 수정)
 
 - **제네릭 구성 ClassId 가 레이아웃 지문 밖이던 문제(MP-ARCH-008)** — 카탈로그 행의 ClassId 는 정의를 열린 정의로 조회해 항상 0 이고 지문 정규 문자열에도 ClassId 가 없어서, `[GenericMessage(ClassId=1→7)]` 처럼 재번호해도 카탈로그·`Verify`·골든이 조용히 통과했다. 그 조합은 `(MessageId, ClassId)` 라우팅 키가 상대 피어와 어긋나 프레임이 배달되지 않는다. 지문을 **비파괴적으로** 확장했다: 등록되는 구성이 있는 제네릭 선언의 루트 섹션에 종류 키워드 뒤 `|constructions:<ClassId,…>`(오름차순, 선언부·별도 캐리어 어디에 붙은 `[GenericMessage]` 든 그 선언으로 등록되는 것 전체)를 넣는다. `GenericConstruction.CollectConstructionConflicts` 가 이미 판정한 등록 가능 구성에서 집합을 모아 `MessageCodeGenerator` → `TryEmit` → `Define.Emit` → `LayoutFingerprint.Compute` 로 넘긴다. 행 키는 종전대로 MessageId 하나다.

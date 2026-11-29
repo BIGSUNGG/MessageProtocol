@@ -200,14 +200,16 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | `MessageContract` | `readonly record struct` — MessageId·ClassId·Kind·Category·TypeName·LayoutFingerprint |
 | `MessageCatalog.Snapshot()` | 선언된 계약 전체, `MessageId` 오름차순 고정. 단일 소스 = `MessageSerializer` 등록 테이블(두 번째 테이블 금지) |
 | 지문 방출 | 생성기가 타입별 `public const string LayoutFingerprint = "<16 hex>";` |
-| 지문 규격 | 정규 문자열(종류 키워드/멤버 순서/`타입표시:컬렉션형:제네릭인자` + 도달 그래프 섹션, 제네릭 선언은 `constructions:<ClassId,…>` 집합 추가) → SHA-256 앞 8바이트. 멤버 **이름**은 와이어 값이 아니므로 정규 문자열에 들어가지 않는다. [ADR-0010](../05-Decisions/ADR-0010-Layout-Fingerprint.md) |
+| 지문 규격 | 정규 문자열(종류 키워드/멤버 순서/`타입표시:컬렉션형:제네릭인자` + 도달 그래프 섹션, 제네릭 선언은 `constructions:<ClassId>:<구성 타입 표시>[,…]` 쌍 추가) → SHA-256 앞 8바이트. ClassId 만이 아니라 (ClassId, 구성) 쌍을 넣으므로 재번호와 두 구성의 ClassId 맞교환(재배선)이 모두 드리프트다. 멤버 **이름**은 와이어 값이 아니므로 정규 문자열에 들어가지 않는다. [ADR-0010](../05-Decisions/ADR-0010-Layout-Fingerprint.md) |
 | 드리프트 게이트 | `Test/MessageProtocol.Tests/Contracts/message-catalog.json` 골든과 `Snapshot()` 직렬화가 정확히 일치해야 통과, 불일치 메시지는 MessageId·필드를 명시 |
 | 스냅샷 갱신 | `scripts/update-contract-snapshot --update` (콘솔 프로젝트 `Test/MessageProtocol.ContractSnapshot`, `--assembly` 로 계약 어셈블리 로드). 테스트 어셈블리 출처: `Test/MessageProtocol.Tests` (NetStandardFixtures 포함) |
 | `Verify(expected)` | 차이 목록 반환, **예외 없음**. `expected` 는 선언 계약의 권위다 — 여기 없는 등록은 차이, 같은 MessageId 가 두 번 있으면 그 자체가 오류 줄(조용한 last-wins 금지). 런타임 핸드셰이크는 범위 밖 |
-| 카탈로그 범위 | 선언된 계약(= 지문 상수 보유 = 생성 `[Message]` 타입)만. 런타임 `RegisterType` 손수 타입·NonId 제외. 제네릭 메시지는 **구성 등록이 있는** open 정의 1행(ClassId 0)으로 포함되고, 닫힌 구성은 같은 MessageId 를 공유해 별도 행이 없다 — 구성 ClassId 집합(선언부·캐리어 어디에 붙었든 등록되는 구성 전체)도 정의 지문에 들어가므로 구성 레이아웃·번호 드리프트가 함께 게이트된다. 구성 선언이 없는 제네릭 선언은 행이 없다 |
+| 카탈로그 범위 | 선언된 계약(= 지문 상수 보유 = 생성 `[Message]` 타입)만. 런타임 `RegisterType` 손수 타입·NonId 제외. 제네릭 메시지는 **구성 등록이 있는** open 정의 1행(ClassId 0)으로 포함되고, 닫힌 구성은 같은 MessageId 를 공유해 별도 행이 없다 — 구성의 `(ClassId, 구성 타입)` 쌍(선언부·**같은 컴파일 단위의** 별도 캐리어에 붙은 `[GenericMessage]` 전체)도 정의 지문에 들어가므로 같은 어셈블리 안의 구성 레이아웃·번호 재번호·재배선 드리프트가 함께 게이트된다. **다른 어셈블리(다른 컴파일)에 붙은 캐리어는 선언 어셈블리의 지문에 들어가지 않는다** — 그 재번호는 이 게이트가 잡지 못하므로 런타임 `GetGenericClassId` 맵 대조로 확인해야 한다(아래 한계). 구성 선언이 없는 제네릭 선언은 행이 없다 |
 | 중복 MessageId 제네릭 선언 | 행 키가 MessageId 하나이므로 **서로 다른 두 제네릭 선언이 같은 MessageId 를 쓰면 한 행만 남는다** — 먼저 등록한 정의가 행을 차지하고 그 선택은 모듈 초기화 실행 순서에 의존한다(ADR-0010 §6 이 피하려던 순서 의존이 이 조합에서만 되살아난다). 행이 아닌 정의는 카탈로그·드리프트 게이트 밖이고, `MessageFrame.FormatDump` 는 그 정의의 프레임도 행이 가리키는 정의의 이름으로 인쇄한다. 생성기는 이 중복을 진단하지 않는다 — 가드로 승격하면 지금 컴파일되는 조합(같은 MessageId·다른 ClassId)이 빌드 실패가 되므로 **파괴적 변경**이고 별도 ADR 결정이 필요하다 |
 
-지문이 강제하는 것: 멤버 순서/타입 변경·필드 삭제/추가·제네릭 구성 ClassId 재번호 → 지문 변화(골든 테스트 실패). 와이어 동일 리팩터링(주석·메서드 추가·멤버 이름 변경·필드↔프로퍼티) → 지문 불변. 이 동작 차이는 테스트가 고정한다.
+지문이 강제하는 것: 멤버 순서/타입 변경·필드 삭제/추가·제네릭 구성 ClassId 재번호·두 구성의 ClassId 재배선 → 지문 변화(골든 테스트 실패). 와이어 동일 리팩터링(주석·메서드 추가·멤버 이름 변경·필드↔프로퍼티) → 지문 불변. 이 동작 차이는 테스트가 고정한다.
+
+지문의 범위 한계(MP-ARCH-013): 지문을 만드는 생성기는 **자기 컴파일 단위**에서 보이는 `[GenericMessage]` 만 모은다. 선언 어셈블리 A 와 캐리어만 둔 어셈블리 B 로 나뉜 구성에서 B 의 캐리어 ClassId 를 바꾸면 B 의 런타임 등록은 바뀌지만 A 의 `LayoutFingerprint` 상수·DLL 은 그대로다 — 크로스 어셈블리 재번호는 이 게이트의 대상이 아니다. 실측(2026-11-29 라운드 5): A 지문 `f7e77ffff5f01c96`·A.dll md5 `debf59a192df0cd6916ff18aea2c1768` 이 B 캐리어 ClassId 5→6 에서 불변이고 `GetGenericClassId<Envelope<Foo>>()` 만 5→6 으로 바뀌었다. 그 조합은 두 어셈블리의 런타임 ClassId 맵을 대조해 확인한다.
 
 ## F12. 기존 인스턴스 역직렬화 (라운드 2 · F02)
 
@@ -217,12 +219,12 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | 완전 덮어쓰기 | 와이어가 `null` 로 표시한 참조형 멤버는 `null`. 이전 페이로드의 값이 남으면 실패(테스트가 잔존 0 을 고정). 와이어에 없는 멤버(`[MessageIgnore]`·비와이어 프로퍼티)는 반대로 **이전 값 유지** — 재사용 경로가 건드리지 않는다 |
 | 컬렉션 | 기존 `List<T>` 인스턴스는 `Clear()` 후 재사용(인스턴스 동일성 유지·재할당 0), 배열·비(非)`List` 구현은 교체. 중첩 객체는 항상 새 인스턴스 |
 | 가드 재사용 | 헤더 검증(타입 불일치·제네릭 ClassId)은 생성 코드 `__ReadPayloadHeader_<suffix>` 한 곳에서 `Deserialize` 와 재사용 경로가 공유. NonId 잔여 바이트 규칙도 동일 규칙·동일 문구 — 별도 검증 구현 금지 |
-| 실패 계약 | 헤더 거부 → `target` 불변. 헤더 통과 후 실패 → 부분 반영(롤백 없음), 리더 위치는 진행되지 않음. `false` 후 재사용은 재작성 필요. **`false` 는 프레임 거부 전용**이다 — 손수 populate 델리게이트가 `ArgumentException` 을 던지면 프레임 거부로 삼키지 않고 `InvalidOperationException`(`populate delegate for … failed: …`)으로 드러낸다(MP-ARCH-010) |
+| 실패 계약 | 헤더 거부 → `target` 불변. 헤더 통과 후 실패 → 부분 반영(롤백 없음), 리더 위치는 진행되지 않음. `false` 후 재사용은 재작성 필요. **`false` 는 프레임 거부 전용**이다 — 프레임 절단(빈 중첩 프레임·짧은 id/제네릭 헤더)은 와이어 결함이므로 `InvalidDataException` 으로 분류되어 `false` 로 남고, 손수 populate 델리게이트가 `ArgumentException` 을 던지면 프레임 거부로 삼키지 않고 `InvalidOperationException`(`populate delegate for … failed: …`)으로 드러낸다(MP-ARCH-010·014) |
 | 델리게이트 테이블 | `SerializerCache<T>.Populate`(volatile) + `SerializerCachePrefill<T>.Populate`. 생성 `[ModuleInitializer]` 가 `RegisterPopulate` 를 호출한다. `SerializerCache<T>` 정적 생성자의 리플렉션 대체 경로는 Serialize·Deserialize·MessageId 만 채우고 **populate 는 채우지 않는다** — 손수 구현 타입은 `RegisterPopulate` 를 직접 호출해야 재사용할 수 있다. `RegisterPopulate` 는 다른 등록 API 와 **순서 무관** — 델리게이트 등록이 나중에 와도 이미 등록한 populate 를 덮어쓰지 않는다(MP-ARCH-006) |
 | 성능 | 새 인스턴스 경로(`Deserialize<T>`)에 분기 1회(델리게이트 null 검사), 대상 할당 0 유지. 루트 재사용 시 신규 루트 인스턴스 할당 0(`GC.GetAllocatedBytesForCurrentThread` 로 측정) |
 | 범위 밖 | 값을 되돌리는 롤백(그래프 사본 필요), 닫힌 제네릭 구성(모듈 이니셜라이저 없음 → `InvalidOperationException`), 값 타입 루트, 런타임 핸드셰이크 |
 
-측정·검증: `Test/MessageProtocol.Tests/Reuse/DeserializeIntoTests.cs` 17건 — 덮어쓰기(중첩·컬렉션·문자열), `[MessageIgnore]` 멤버 이전 값 유지, List 인스턴스 재사용, 새 인스턴스 경로와 바이트 동일, 다른 타입 프레임 거부 후 target 불변, 잘린 프레임 거부(리더 미진행), NonId 잔여 바이트 가드, populate 미등록 타입 거부, 닫힌 제네릭 구성 거부, null target, `TryDeserializeInto` 구성 오류 예외, populate 델리게이트의 `ArgumentException` 이 구성 오류로 드러나는지, `RegisterPopulate` 손수 타입 재사용·다른 델리게이트 중복 등록 예외, `RegisterPopulate`↔델리게이트 등록 양방향 순서, 할당 0. 이빨 확인: `Clear()` 재사용 분기를 `new List<T>` 로 되돌리면 `Reuse_Clears_And_Refills_An_Existing_List_Instance` 와 `Reuse_Allocates_No_New_Root_Instance` 가 실패하고, `populate ?? 기존 값` 을 `populate` 로 되돌리면 `RegisterPopulate_Before_Delegate_Registration_Keeps_The_Registered_Populate` 가 실패한다(반대 순서는 통과).
+측정·검증: `Test/MessageProtocol.Tests/Reuse/DeserializeIntoTests.cs` 19건 — 덮어쓰기(중첩·컬렉션·문자열), `[MessageIgnore]` 멤버 이전 값 유지, List 인스턴스 재사용, 새 인스턴스 경로와 바이트 동일, 다른 타입 프레임 거부 후 target 불변, 잘린 프레임 거부(리더 미진행), **중첩 런타임 디스패치의 모든 절단 길이 스윕(CommandEnvelope·SharedDispatchConcreteHost → `false`, 예외 누출 0)**, **`DeserializeFromReader` 의 짧은 id/제네릭 헤더 → `InvalidDataException`**, NonId 잔여 바이트 가드, populate 미등록 타입 거부, 닫힌 제네릭 구성 거부, null target, `TryDeserializeInto` 구성 오류 예외, populate 델리게이트의 `ArgumentException` 이 구성 오류로 드러나는지, `RegisterPopulate` 손수 타입 재사용·다른 델리게이트 중복 등록 예외, `RegisterPopulate`↔델리게이트 등록 양방향 순서, 할당 0. 이빨 확인: `Clear()` 재사용 분기를 `new List<T>` 로 되돌리면 `Reuse_Clears_And_Refills_An_Existing_List_Instance` 와 `Reuse_Allocates_No_New_Root_Instance` 가 실패하고, `populate ?? 기존 값` 을 `populate` 로 되돌리면 `RegisterPopulate_Before_Delegate_Registration_Keeps_The_Registered_Populate` 가 실패한다(반대 순서는 통과). 와이어 절단을 다시 `ArgumentException` 으로 되돌리면 위 스윕·`DeserializeFromReader` 테스트가 실패한다(라운드 5 되돌림 프로브).
 
 ## F13. 프레임 판독·비예외 검증·덤프 (라운드 2 · F05)
 
