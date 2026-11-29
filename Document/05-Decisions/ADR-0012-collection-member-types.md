@@ -70,6 +70,8 @@ Accepted (2026-11-29) — 구현 MP-F08, 버전 3.4.0 (minor)
 
 **소스 호환 예외 — 비-널러블 튜플.** 3.3.x 는 `(int A, string B)` 튜플 멤버를 컴파일하고 `Item1`/`Item2` 필드로 조용히 직렬화했다(이름 없는 멤버를 와이어에 싣는 계약 위반). 3.4.0 은 `IsTupleType` 을 **`MSGPROT006`(Error)** 으로 거부한다. 이는 **의도된 소스 호환 파괴**다 — 마이그레이션은 튜플을 이름 있는 멤버로 펼치고, 기존 프레임을 계속 읽어야 하면 선언 순서를 `Item1`, `Item2`, … 와 같게 유지한다. 널러블 튜플 `(int A, string B)?` 는 3.3.x 에서 이미 `MSGPROT006` 이었다.
 
+**소스 호환 예외 — `WireLayout` 멤버 이름.** 3.4.0 은 모든 생성 타입에 `public const string WireLayout` 을 방출한다(ADR-0011). 3.3.x 에서 정상 컴파일되던 같은 이름의 사용자 멤버는 이제 `MSGPROT020`(Error) 이다 — 마이그레이션은 해당 멤버를 리네임하는 것이다(`LayoutFingerprint` 는 3.3.x 부터 이미 예약).
+
 ## Alternatives considered
 
 - **삽입 순서 보존.** `Dictionary` 는 삽입 순서를 보존하지 않는다(내부 버킷·재해시·삭제 후 재삽입). "삽입 순서" 를 계약으로 만들려면 별도 순서 목록을 와이어에 넣어야 하고, 그러면 dictionary 가 list+index 두 배 크기가 된다. 기각.

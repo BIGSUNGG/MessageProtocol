@@ -147,7 +147,7 @@ namespace MessageProtocol.CodeGenerator
         public static readonly DiagnosticDescriptor MemberNameCollidesWithGeneratedMember = new(
             id: "MSGPROT020",
             title: "Message member name collides with a generated member",
-            messageFormat: "Message type '{0}' declares member '{1}', which collides with the generated member '{2}' emitted into the same partial declaration (CS0102/CS0111 inside generated code). Rename the member — the generator emits MessageId, Initialize, Serialize, Deserialize and the __-prefixed payload helpers.",
+            messageFormat: "Message type '{0}' declares member '{1}', which collides with the generated member '{2}' emitted into the same partial declaration (CS0102/CS0111 inside generated code). Rename the member — the generator emits MessageId, LayoutFingerprint, WireLayout, Initialize, Serialize, Deserialize and the __-prefixed payload helpers.",
             category: Category,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);

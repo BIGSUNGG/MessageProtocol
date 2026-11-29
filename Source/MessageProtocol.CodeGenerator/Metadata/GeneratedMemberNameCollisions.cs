@@ -11,9 +11,10 @@ namespace MessageProtocol.CodeGenerator.Metadata
     /// </summary>
     /// <remarks>
     /// The reserved set mirrors what the emitter actually declares (<c>Generate/MessageSerializeCodeEmitter.Define.cs</c>
-    /// and <c>…Method.cs</c>): <c>MessageId</c>, <c>Initialize</c> (only when a module initializer is emitted),
-    /// <c>Serialize</c>/<c>Deserialize</c>, and the <c>__WritePayload_…</c>/<c>__PopulatePayload_…</c>/<c>__ReadPayload_…</c>/
-    /// <c>__CreateInstance_…</c> helpers. Names that merely *could* collide through overloading are not reserved —
+    /// and <c>…Method.cs</c>): <c>MessageId</c>, <c>LayoutFingerprint</c>, <c>WireLayout</c>, <c>Initialize</c> (only
+    /// when a module initializer is emitted), <c>Serialize</c>/<c>Deserialize</c>, and the <c>__WritePayload_…</c>/
+    /// <c>__PopulatePayload_…</c>/<c>__ReadPayload_…</c>/<c>__CreateInstance_…</c> helpers. <c>WireLayout</c> is new in
+    /// 3.4.0, so a user member of that name compiled in 3.3.x — a source-compat break recorded in ADR-0011.
     /// <c>Serialize</c>/<c>Deserialize</c> are only rejected when the user signature duplicates a generated overload,
     /// because any other shape is a legal overload.
     /// </remarks>

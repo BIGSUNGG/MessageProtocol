@@ -66,6 +66,7 @@ ULong = 2^64-1   → 10바이트 FF ×9 + 0x01
 
 - 작은 값 위주의 메시지는 정수 페이로드가 4~8배 줄어든다. 큰 값(예: 랜덤 `ulong` id)은 8→10바이트로 늘어난다 — **옵트인**이므로 그런 멤버에는 붙이지 않는다.
 - 인코딩·디코딩은 바이트 루프라 고정폭 `BinaryPrimitives` 복사보다 느리다. 배치 벤치(`artifacts/varint-probe`)로 측정했고, 이 라이브러리의 사용처(프레임 단위 메시지)에서는 대역폭 절감이 우선한다.
-- `[VarInt]` 는 생성 예약 이름이 아니다 — 사용자가 같은 이름의 멤버를 가질 수 있다(속성은 타입 이름으로만 해석된다).
+- `[VarInt]` **속성 이름**은 생성 예약 이름이 아니다 — 사용자가 `VarInt` 라는 이름의 멤버를 가질 수 있다(속성은 타입 이름으로만 해석된다).
+- `WireLayout`·`LayoutFingerprint` 는 **생성 예약 이름**이다 — 사용자 멤버가 같은 이름이면 `MSGPROT020`(Error). `WireLayout` 은 3.4.0 에서 새로 방출되므로, 3.3.x 에서 정상 컴파일되던 같은 이름의 멤버는 **의도된 소스 호환 파괴**다 — 3.4.0 마이그레이션에서 리네임한다(`LayoutFingerprint` 는 3.3.x 부터 예약).
 - 지문 토큰 `:varint` 는 공개 계약이다. 토큰 이름을 바꾸면 옵트인 메시지의 지문이 전부 바뀐다.
 - `MessageBufferReader`/`MessageBufferWriter` 에 8개의 공개 메서드(`WriteVarInt/WriteVarUInt/WriteVarLong/WriteVarULong`, `ReadVarInt/ReadVarUInt/ReadVarLong/ReadVarULong`)가 늘었다 — 수동 직렬화(`IMessageSerializable` 직접 구현)에서도 같은 규칙을 쓸 수 있게 하기 위한 것이다.

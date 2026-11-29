@@ -2279,6 +2279,23 @@ public class GeneratorDiagnosticTests
     }
 
     [Fact]
+    public void MSGPROT020_member_named_WireLayout_is_rejected_instead_of_emitting_cs0102()
+    {
+        // 3.4.0 emits `public const string WireLayout` on every generated partial (ADR-0011) — a user member of that
+        // name compiled in 3.3.x and is now a duplicate definition inside generated code; it gets the reason instead.
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + """
+            [Message(MessageKind.Standalone, 407)]
+            public partial class LayoutNamedMessage { public string? WireLayout { get; set; } }
+            """ + Footer);
+
+        var reported = Assert.Single(diagnostics, d => d.Id == "MSGPROT020");
+        Assert.Equal(DiagnosticSeverity.Error, reported.Severity);
+        Assert.Contains("WireLayout", reported.GetMessage());
+        Assert.DoesNotContain("partial class LayoutNamedMessage", generated);
+        Assert.Empty(compileErrors);
+    }
+
+    [Fact]
     public void MSGPROT020_parameterless_Initialize_method_is_rejected_instead_of_emitting_cs0111()
     {
         // The generated `internal static void Initialize()` is parameterless, so a parameterless user method has the
