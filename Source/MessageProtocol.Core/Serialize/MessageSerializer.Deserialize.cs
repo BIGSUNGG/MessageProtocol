@@ -160,7 +160,8 @@ namespace MessageProtocol.Serialize
             {
                 if (!MessageWireFormat.TryReadClassId(data, out uint classId))
                 {
-                    throw new ArgumentException($"Message data is too short to read the {MessageWireFormat.GenericIdHeaderSize}-byte generic header.");
+                    // A short header is a wire defect, not caller misuse: the frame itself is undersized (MP-ARCH-014).
+                    throw new System.IO.InvalidDataException($"Message data is too short to read the {MessageWireFormat.GenericIdHeaderSize}-byte generic header.");
                 }
 
                 if (!_genericReaderDispatch.TryGetValue(GenericDispatchKey(messageId, classId), out var genericInvoker))
@@ -247,7 +248,7 @@ namespace MessageProtocol.Serialize
         public static object DeserializeFromReader(ref MessageBufferReader reader)
         {
             var unread = reader.UnreadSpan;
-            if (unread.Length == 0) throw new ArgumentException("Reader has no data to deserialize.");
+            if (unread.Length == 0) throw new System.IO.InvalidDataException("Reader has no data to deserialize.");
 
             uint messageId = ReadMessageIdFromHeader(unread);
             BufferReaderFunc? invoker;
@@ -256,7 +257,7 @@ namespace MessageProtocol.Serialize
             {
                 if (!MessageWireFormat.TryReadClassId(unread, out uint classId))
                 {
-                    throw new ArgumentException($"Reader data is too short to read the {MessageWireFormat.GenericIdHeaderSize}-byte generic header.");
+                    throw new System.IO.InvalidDataException($"Reader data is too short to read the {MessageWireFormat.GenericIdHeaderSize}-byte generic header.");
                 }
 
                 if (!_genericReaderDispatch.TryGetValue(GenericDispatchKey(messageId, classId), out invoker))
@@ -295,7 +296,7 @@ namespace MessageProtocol.Serialize
                 return (uint)data[0] << 24;
             }
 
-            throw new ArgumentException($"Message data is too short to read the {MessageWireFormat.IdHeaderSize}-byte message id.");
+            throw new System.IO.InvalidDataException($"Message data is too short to read the {MessageWireFormat.IdHeaderSize}-byte message id.");
         }
 
         internal static void RegisterReaderInvoker(uint messageId, BufferReaderFunc invoker)

@@ -366,5 +366,82 @@ namespace MessageProtocol.Tests.Reuse
             Assert.Equal(0, allocated);
             Assert.Equal(new[] { 1, 2, 3 }, target.Values);
         }
+
+        [Fact]
+        public void TryDeserializeInto_Rejects_Truncation_Inside_Nested_Dispatch_As_A_Frame()
+        {
+            // MP-ARCH-014 regression: the nested runtime-dispatch reader reported a truncated frame as ArgumentException,
+            // so the MP-ARCH-010 populate wrapper reclassified wire corruption as a configuration error and TryDeserializeInto
+            // threw instead of returning false. Every proper prefix of a frame with runtime-dispatched members must be rejected.
+            byte[] commandEnvelope = CommandEnvelope.Serialize(new CommandEnvelope
+            {
+                Command = new StartCommand { Target = "nested" },
+                History = new List<AbstractCommand> { new StopCommand { Code = 1 }, new StartCommand { Target = "tail" } },
+            });
+            byte[] sharedDispatch = SharedDispatchConcreteHost.Serialize(new SharedDispatchConcreteHost
+            {
+                Command = new StartCommand { Target = "command" },
+                Concrete = new StartCommand { Target = "concrete" },
+            });
+
+            AssertTruncationsAreFrameRejections(commandEnvelope, static () => new CommandEnvelope());
+            AssertTruncationsAreFrameRejections(sharedDispatch, static () => new SharedDispatchConcreteHost());
+        }
+
+        static void AssertTruncationsAreFrameRejections<T>(byte[] frame, Func<T> createTarget) where T : class
+        {
+            for (int length = 0; length < frame.Length; length++)
+            {
+                var reader = new MessageBufferReader(frame.AsSpan(0, length));
+                Assert.False(
+                    MessageSerializer.TryDeserializeInto(ref reader, createTarget(), out _),
+                    $"truncated frame of {length}/{frame.Length} bytes must be rejected, not accepted");
+                Assert.Equal(0, reader.Position);
+
+                // An empty frame stays the documented caller-side ArgumentException; any longer proper prefix is wire
+                // corruption from either entry point.
+                if (length == 0)
+                {
+                    continue;
+                }
+
+                var exception = Record.Exception(() =>
+                    new MessageBufferReader(frame.AsSpan(0, length)).DeserializeInto(createTarget()));
+                Assert.True(
+                    exception is System.IO.InvalidDataException or System.IO.EndOfStreamException,
+                    $"truncated frame of {length}/{frame.Length} bytes threw {exception?.GetType().Name ?? "nothing"}: {exception?.Message}");
+            }
+        }
+
+        [Fact]
+        public void DeserializeFromReader_Classifies_A_Short_Header_As_A_Bad_Frame()
+        {
+            // MP-ARCH-014: a header cut short by the wire is corruption, not a caller argument bug, so nested dispatch no
+            // longer hands ArgumentException to the populate wrapper (which would report it as a configuration error).
+            byte[] shortId = [MessageWireFormat.ComposeHeaderByte(MessageFlag.Standalone, 0), 0x00];
+            Assert.Throws<System.IO.InvalidDataException>(() =>
+            {
+                var reader = new MessageBufferReader(shortId);
+                MessageSerializer.DeserializeFromReader(ref reader);
+            });
+
+            byte[] shortGeneric =
+            [
+                MessageWireFormat.ComposeHeaderByte(MessageFlag.Generic, 0),
+                0x00, 0x00, 0x01, // MessageId
+                0x00, 0x00,       // only 2 of the 3 ClassId bytes
+            ];
+            Assert.Throws<System.IO.InvalidDataException>(() =>
+            {
+                var reader = new MessageBufferReader(shortGeneric);
+                MessageSerializer.DeserializeFromReader(ref reader);
+            });
+
+            Assert.Throws<System.IO.InvalidDataException>(() =>
+            {
+                var reader = new MessageBufferReader(ReadOnlySpan<byte>.Empty);
+                MessageSerializer.DeserializeFromReader(ref reader);
+            });
+        }
     }
 }

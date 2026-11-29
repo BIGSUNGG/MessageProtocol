@@ -75,8 +75,9 @@ public class DispatchTests
     [Fact]
     public void too_short_id_data_throws()
     {
+        // A 1-byte id header is wire corruption, not caller misuse: the span is non-empty (MP-ARCH-014).
         byte[] bytes = [MessageWireFormat.ComposeHeaderByte(MessageFlag.Standalone, 0), 0x00];
-        Assert.Throws<ArgumentException>(() => MessageSerializer.Deserialize(bytes));
+        Assert.Throws<System.IO.InvalidDataException>(() => MessageSerializer.Deserialize(bytes));
     }
 
     [Fact]

@@ -89,7 +89,8 @@ namespace MessageProtocol.Serialize
             int start = reader.Position;
 
             // Kept separate from the frame-rejection catch in TryDeserializeInto: a generated delegate signals a bad frame
-            // with InvalidDataException/EndOfStreamException, while ArgumentException from a hand-written RegisterPopulate
+            // with InvalidDataException/EndOfStreamException (nested dispatch included — its wire-shortage paths throw
+            // InvalidDataException, MP-ARCH-014), while ArgumentException from a hand-written RegisterPopulate
             // delegate is a defect in the receiver. Letting it through as "frame rejected" silently dropped a valid frame,
             // so it becomes the same kind of error as a missing populate method — configuration, not a bad frame (MP-ARCH-010).
             try
