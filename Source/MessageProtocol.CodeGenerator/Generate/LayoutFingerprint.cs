@@ -29,7 +29,7 @@ namespace MessageProtocol.CodeGenerator.Generate
         /// nullability), keyword identifiers escaped. Stability matters more than readability here — the string is an
         /// input to a hash that must be identical across compilations of the same contract.
         /// </summary>
-        static readonly SymbolDisplayFormat TypeFormat = new(
+        internal static readonly SymbolDisplayFormat TypeFormat = new(
             globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
             typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
             genericsOptions: SymbolDisplayGenericsOptions.IncludeTypeParameters,
@@ -62,6 +62,43 @@ namespace MessageProtocol.CodeGenerator.Generate
 
                 return hex.ToString();
             }
+        }
+
+        /// <summary>
+        /// Human-readable description of a message's root payload layout, emitted as <c>public const string WireLayout</c>
+        /// and surfaced at runtime by <c>MessageCatalog.GetWireLayout(uint)</c> (ADR-0011). <see cref="Compute"/> answers
+        /// "did the contract change?" with a hash; this answers "how are the integer members encoded?" in words, which is
+        /// what an operator needs when two peers disagree about a version.
+        /// <para>
+        /// Members appear in wire order as <c>Name:Type</c>. An <c>int</c>/<c>uint</c>/<c>long</c>/<c>ulong</c> member gets a
+        /// third token — <c>:varint</c> or <c>:fixed</c> — because that is the only place a per-member encoding choice exists.
+        /// Nested payloads are not expanded: the fingerprint already covers them, and a nested member's own encoding
+        /// decisions change the root fingerprint through the nested section.
+        /// </para>
+        /// </summary>
+        public static string ComputeWireLayout(TypeMetadata rootType)
+        {
+            var members = TypeMetadata.GetWireMembers(rootType);
+            var parts = new string[members.Count];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                MemberMetadata member = members[i];
+                string typeName = member.Type.ToDisplayString(TypeFormat);
+                if (member.UsesVarInt)
+                {
+                    parts[i] = $"{member.Name}:{typeName}:varint";
+                }
+                else if (MemberMetadata.SupportsVarInt(member.Type))
+                {
+                    parts[i] = $"{member.Name}:{typeName}:fixed";
+                }
+                else
+                {
+                    parts[i] = $"{member.Name}:{typeName}";
+                }
+            }
+
+            return string.Join(";", parts);
         }
 
         static void AppendSection(StringBuilder sb, TypeMetadata typeMeta, bool isRoot, ConstructionConflicts? conflicts = null)
@@ -108,6 +145,13 @@ namespace MessageProtocol.CodeGenerator.Generate
             sb.Append(member.Type.ToDisplayString(TypeFormat)).Append(':');
             sb.Append(GetCollectionToken(member.Type)).Append(':');
             sb.Append(GetGenericArgumentsToken(member.Type));
+            // The encoding choice is part of the contract: the same int member is 4 fixed bytes or 1–5 varint bytes, so a
+            // peer that disagrees cannot parse the frame. Only opted-in members gain a token — every fingerprint written
+            // before [VarInt] existed stays byte-identical (ADR-0011).
+            if (member.UsesVarInt)
+            {
+                sb.Append(":varint");
+            }
         }
 
         static string GetCollectionToken(ITypeSymbol typeSymbol)
@@ -120,6 +164,21 @@ namespace MessageProtocol.CodeGenerator.Generate
             if (SerializationGraph.TryGetCollectionElementType(typeSymbol, out _) && typeSymbol is INamedTypeSymbol named)
             {
                 return named.OriginalDefinition.Name == "IList" ? "IList" : "List";
+            }
+
+            // New in 3.4.0 (ADR-0012): the declared type is part of the shape, and these tokens cannot collide with a
+            // pre-existing fingerprint because such members were unsupported (MSGPROT006) and never reach a fingerprint.
+            if (typeSymbol is INamedTypeSymbol namedType && namedType.IsGenericType)
+            {
+                switch (namedType.OriginalDefinition.ToDisplayString())
+                {
+                    case "System.Collections.Generic.Dictionary<TKey, TValue>":
+                        return "dictionary";
+                    case "System.Collections.Generic.HashSet<T>":
+                        return "set";
+                    case "System.Nullable<T>":
+                        return "nullable";
+                }
             }
 
             return "none";

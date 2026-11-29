@@ -101,6 +101,124 @@ namespace MessageProtocol.CodeGenerator.Graph
             return false;
         }
 
+        /// <summary>
+        /// Recognizes the concrete <c>Dictionary&lt;TKey,TValue&gt;</c> member type added in 3.4.0 (ADR-0012). Interface-typed
+        /// dictionaries (<c>IDictionary&lt;,&gt;</c>/<c>IReadOnlyDictionary&lt;,&gt;</c>) stay unsupported with MSGPROT006: the write side
+        /// would need a copy and the read side an instance, and neither has a defined wire contract yet.
+        /// </summary>
+        public static bool TryGetDictionaryTypes(ITypeSymbol typeSymbol, out ITypeSymbol keyType, out ITypeSymbol valueType)
+        {
+            if (typeSymbol is INamedTypeSymbol namedType
+                && namedType.IsGenericType
+                && namedType.ConstructedFrom.Arity == 2
+                && namedType.ConstructedFrom.ToDisplayString() == "System.Collections.Generic.Dictionary<TKey, TValue>")
+            {
+                keyType = namedType.TypeArguments[0];
+                valueType = namedType.TypeArguments[1];
+                return true;
+            }
+
+            keyType = null!;
+            valueType = null!;
+            return false;
+        }
+
+        /// <summary>Recognizes the concrete <c>HashSet&lt;T&gt;</c> member type added in 3.4.0 (ADR-0012); <c>ISet&lt;T&gt;</c> stays unsupported.</summary>
+        public static bool TryGetSetElementType(ITypeSymbol typeSymbol, out ITypeSymbol elementType)
+        {
+            if (typeSymbol is INamedTypeSymbol namedType
+                && namedType.IsGenericType
+                && namedType.ConstructedFrom.Arity == 1
+                && namedType.ConstructedFrom.ToDisplayString() == "System.Collections.Generic.HashSet<T>")
+            {
+                elementType = namedType.TypeArguments[0];
+                return true;
+            }
+
+            elementType = null!;
+            return false;
+        }
+
+        /// <summary>Recognizes <c>T?</c> for a value type — <c>System.Nullable&lt;T&gt;</c> (ADR-0012). Nullable reference types are not nullable values.</summary>
+        public static bool TryGetNullableUnderlying(ITypeSymbol typeSymbol, out ITypeSymbol underlying)
+        {
+            if (typeSymbol is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+            {
+                underlying = nullable.TypeArguments[0];
+                return true;
+            }
+
+            underlying = null!;
+            return false;
+        }
+
+        /// <summary>
+        /// Whether a dictionary/set key can be ordered deterministically. The wire contract sorts entries by key, so a key
+        /// type without <c>IComparable</c> has no defined order — rejecting it at build time is the only way to keep the
+        /// bytes deterministic (MSGPROT022, ADR-0012).
+        /// </summary>
+        public static bool IsOrderableKey(ITypeSymbol typeSymbol)
+        {
+            if (TryGetNullableUnderlying(typeSymbol, out var underlying))
+            {
+                return IsOrderableKey(underlying);
+            }
+
+            if (typeSymbol.TypeKind == TypeKind.Enum)
+            {
+                return true;
+            }
+
+            switch (typeSymbol.SpecialType)
+            {
+                case SpecialType.System_Boolean:
+                case SpecialType.System_Byte:
+                case SpecialType.System_SByte:
+                case SpecialType.System_Int16:
+                case SpecialType.System_UInt16:
+                case SpecialType.System_Int32:
+                case SpecialType.System_UInt32:
+                case SpecialType.System_Int64:
+                case SpecialType.System_UInt64:
+                case SpecialType.System_Single:
+                case SpecialType.System_Double:
+                case SpecialType.System_Decimal:
+                case SpecialType.System_Char:
+                case SpecialType.System_String:
+                    return true;
+                default:
+                    break;
+            }
+
+            if (typeSymbol is not INamedTypeSymbol namedType)
+            {
+                return false;
+            }
+
+            foreach (var implemented in namedType.AllInterfaces)
+            {
+                if (implemented.OriginalDefinition.ContainingNamespace.ToDisplayString() != "System"
+                    || implemented.OriginalDefinition.Name != "IComparable")
+                {
+                    continue;
+                }
+
+                // Non-generic IComparable orders anything against anything; IComparable<T> only orders the T it closes over.
+                if (implemented.OriginalDefinition.Arity == 0)
+                {
+                    return true;
+                }
+
+                if (implemented.OriginalDefinition.Arity == 1
+                    && SymbolEqualityComparer.Default.Equals(implemented.TypeArguments[0], typeSymbol))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         void Collect(TypeMetadata typeMeta)
         {
             foreach (var member in TypeMetadata.GetWireMembers(typeMeta))
@@ -146,10 +264,7 @@ namespace MessageProtocol.CodeGenerator.Graph
                 var targets = new List<SerializableTypeModel>();
                 foreach (var member in TypeMetadata.GetWireMembers(model.Metadata))
                 {
-                    if (TryResolveValueTypeTarget(member.Type, out var target) && !targets.Contains(target))
-                    {
-                        targets.Add(target);
-                    }
+                    CollectValueTypeTargets(member.Type, targets);
                 }
 
                 adjacency[model] = targets;
@@ -162,25 +277,42 @@ namespace MessageProtocol.CodeGenerator.Graph
         }
 
         /// <summary>
-        /// Resolves a member type to the value-type model its payload recurses into, unwrapping nested collections
-        /// (<c>List&lt;T[]&gt;</c> re-enters <c>T</c> exactly like <c>T[]</c> does). Reference-type targets report false — they are
+        /// Collects every value-type model a member payload can re-enter, unwrapping nested collections
+        /// (<c>List&lt;T[]&gt;</c> re-enters <c>T</c> exactly like <c>T[]</c> does) and, since 3.4.0, dictionaries, sets and
+        /// nullable values — a struct can reach itself through any of them. Reference-type targets are skipped: they are
         /// already guarded by the emitter, so they are not edges.
         /// </summary>
-        bool TryResolveValueTypeTarget(ITypeSymbol typeSymbol, out SerializableTypeModel target)
+        void CollectValueTypeTargets(ITypeSymbol typeSymbol, List<SerializableTypeModel> targets)
         {
-            while (TryGetCollectionElementType(typeSymbol, out var elementType))
+            if (TryGetDictionaryTypes(typeSymbol, out var keyType, out var valueType))
             {
-                typeSymbol = elementType;
+                CollectValueTypeTargets(keyType, targets);
+                CollectValueTypeTargets(valueType, targets);
+                return;
             }
 
-            if (_lookup.TryGetValue(typeSymbol, out var model) && !model.IsReferenceType)
+            if (TryGetSetElementType(typeSymbol, out var setElementType))
             {
-                target = model;
-                return true;
+                CollectValueTypeTargets(setElementType, targets);
+                return;
             }
 
-            target = null!;
-            return false;
+            if (TryGetNullableUnderlying(typeSymbol, out var nullableUnderlying))
+            {
+                CollectValueTypeTargets(nullableUnderlying, targets);
+                return;
+            }
+
+            if (TryGetCollectionElementType(typeSymbol, out var elementType))
+            {
+                CollectValueTypeTargets(elementType, targets);
+                return;
+            }
+
+            if (_lookup.TryGetValue(typeSymbol, out var model) && !model.IsReferenceType && !targets.Contains(model))
+            {
+                targets.Add(model);
+            }
         }
 
         /// <summary>Reachability check from a single origin — iterative, so a few dozen nodes per message cost no stack of their own.</summary>
@@ -216,6 +348,27 @@ namespace MessageProtocol.CodeGenerator.Graph
 
         void Collect(ITypeSymbol typeSymbol)
         {
+            // 3.4.0 member types (ADR-0012): unwrap to the types whose payloads the frame actually carries, so nested
+            // objects inside a Dictionary/HashSet/nullable reach the graph and their helpers are emitted.
+            if (TryGetDictionaryTypes(typeSymbol, out var keyType, out var valueType))
+            {
+                Collect(keyType);
+                Collect(valueType);
+                return;
+            }
+
+            if (TryGetSetElementType(typeSymbol, out var setElementType))
+            {
+                Collect(setElementType);
+                return;
+            }
+
+            if (TryGetNullableUnderlying(typeSymbol, out var nullableUnderlying))
+            {
+                Collect(nullableUnderlying);
+                return;
+            }
+
             if (TryGetCollectionElementType(typeSymbol, out var elementType))
             {
                 Collect(elementType);
@@ -286,6 +439,15 @@ namespace MessageProtocol.CodeGenerator.Graph
             }
 
             if (namedType.IsAnonymousType)
+            {
+                return false;
+            }
+
+            // A tuple type's symbol carries the source location of its tuple syntax, so the in-source check above lets it
+            // through. Tuples have no declared member names (only Item1…) and no place in a wire contract, so they stay
+            // unsupported (MSGPROT006) even now that Nullable<T> is supported — the nullable branch would otherwise make
+            // `(int A, string B)?` silently serializable as a two-field struct.
+            if (namedType.IsTupleType)
             {
                 return false;
             }

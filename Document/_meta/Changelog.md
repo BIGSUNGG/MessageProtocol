@@ -2,6 +2,17 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-29 (9) (L 기능 · Wave 1 · MP-F08·F09 · 3.4.0)
+
+- **컬렉션·널러블 멤버 타입(MP-F08, [ADR-0012](05-Decisions/ADR-0012-collection-member-types.md))** — `Dictionary<TKey,TValue>`·`HashSet<T>`·`T?`(값 타입 널러블)가 3.3.x 까지 `MSGPROT006` 으로 거부되던 표면이다. 와이어: dictionary/set = `int32 count`(`-1`=null) + 엔트리들, `T?` = 1바이트 태그(0=null/1=값). **결정적 순서가 계약**이다 — 키/요소를 오름차순으로 정렬해 엔트리 순서가 삽입 이력·런타임에 의존하지 않는다. 비교자는 `string` → `StringComparer.Ordinal`(culture 비교는 같은 데이터를 로캘별 다른 바이트로 만든다), 그 밖 → `Comparer<T>.Default`. 비교자 기준 동률인 서로 다른 두 키는 **쓰기에서 `InvalidOperationException`** 으로 거부한다(조용한 비결정성 차단). 읽기 중복 키는 **마지막 값 승리**, set 중복 요소는 합침. 키는 정렬 가능해야 하며 아니면 **`MSGPROT022`**(Error), 구체 `Dictionary<,>`·`HashSet<>` 만 지원하고 `IDictionary<,>`·`ISet<>`·`SortedDictionary<,>` 은 종전대로 `MSGPROT006`.
+- **역직렬화 개수 상한** — `MessageBufferReader.DefaultMaxCollectionLength = 1_000_000` 과 `ReadCollectionLength()`. 새 컬렉션 경로는 **할당 전에** 접두사를 검증해 초과 시 `InvalidDataException`, 상한은 `new MessageBufferReader(buffer, maxNestingDepth, maxCollectionLength)` 로 리더 단위 조정. 기존 `T[]`·`List<T>` 경로는 종전 남은-버퍼 대조만 유지해 **동작 불변**(소급하면 기존 큰 컬렉션 프레임이 거부되는 파괴적 변경). 참조 키 null 은 `InvalidDataException`, 키·값 최소 와이어 합이 0 인 엔트리는 `MSGPROT021`.
+- **varint 정수 인코딩(MP-F09, [ADR-0011](05-Decisions/ADR-0011-varint-integer-encoding.md))** — `[VarInt]`(`MessageProtocol.VarIntAttribute`)를 붙인 `int`/`uint`/`long`/`ulong` 멤버만 base-128 가변 길이로 기록한다. 부호 있는 값은 **ZigZag** 선기록(`-1`→`0x01`, `1`→`0x02`). 상한은 32비트 5바이트(마지막 바이트 하위 4비트)·64비트 10바이트(하위 1비트), 값 폭 초과 비트·마지막 허용 바이트의 계속 비트는 `InvalidDataException`, 절단은 `EndOfStreamException`. **미부여 멤버·미부여 메시지는 바이트 단위로 종전과 동일** 하므로 기존 프레임·지문·골든 불변. 지원 밖 타입(enum·`short`·`decimal`·`string`)에 붙이면 **`MSGPROT023`**.
+- **계약 노출** — 지문 정규 문자열의 멤버 토큰 뒤 `:varint` 추가(옵트인 멤버만 — 기존 지문 불변), 컬렉션형 토큰 `dictionary`/`set`/`nullable`. 생성 타입에 `public const string WireLayout = "Name:Type:varint|fixed;…"` 를 방출하고 `MessageCatalog.GetWireLayout(uint)` 가 읽어 준다. `MessageContract`·골든 스냅샷 스키마는 **불변** — 카탈로그 스키마 변경 없이 인코딩을 조회할 수 있게 했다.
+- **생성기 버그 발견·수정** — `Nullable<T>` 지원이 `(int A, string B)?` 를 조용한 직렬화 대상으로 만들었다: 튜플 타입 심볼은 자기 튜플 문법의 소스 위치를 들고 있어 `IsSerializableObjectType` 의 in-source 검사를 통과하고, `Item1`/`Item2` 필드가 와이어 멤버가 됐다. `IsTupleType` 을 명시적으로 거부해 종전 `MSGPROT006` 동작을 되돌렸다(미지원 타입은 명확한 진단으로 실패해야 한다).
+- **테스트 437→475** — 신규 `CompositeMemberTests` 21건 + `VarIntTests` 17건(`Test/MessageProtocol.Tests/CompositeFixtures.cs` 신규 픽스처 170~179) + 골든 카탈로그 10행 추가(50행, `scripts/update-contract-snapshot --update`, 기존 행 지문 불변). 기존 진단 테스트 3건은 `Dictionary<,>` 가 더 이상 "미지원 타입" 예가 아니게 되어 `object?` 로 교체했다.
+- **문서** — `Feature-Spec` F3(지원 타입 표)·F4(`VarInt` 속성)·"추후 재검토" 표(두 항목을 구현됨으로)·**F14 컬렉션·널러블**·**F15 varint**, `Public-API`(멤버 타입·writer/reader varint·개수 상한·`GetWireLayout`·`WireLayout` 상수·진단 022/023), `ADR-0011`·`ADR-0012`, `README`, `skills/messageprotocol/SKILL.md`, 본 Changelog.
+- **게이트** — `dotnet build MessageProtocol.sln -c Release` 경고 0·오류 0, `dotnet test Test/MessageProtocol.Tests/MessageProtocol.Tests.csproj -c Release --no-build` net8.0·net9.0 각각 **475 통과·실패 0·건너뜀 0**.
+
 ## 2026-11-29 (8) (라운드 5 · MP-ARCH-012·013·014 수렴 수정)
 
 - **집합 해시가 재배선을 놓치던 문제(MP-ARCH-012)** — 지문의 `|constructions:` 토큰이 ClassId **집합**만 담아, 두 구성의 ClassId 를 맞바꾸면 집합이 그대로라 카탈로그·`Verify`·골든이 모두 통과하면서 모든 `(MessageId, ClassId)` 라우팅 의미가 바뀌었다. 정규 문자열을 `|constructions:<ClassId>:<구성 타입 표시>` 쌍(ClassId 오름차순)으로 바꾸고, `GenericConstruction` 의 충돌 표를 `SortedDictionary<uint, INamedTypeSymbol>` 로 바꿔 선언별 `GetConstructions` 가 (ClassId, 닫힌 구성) 쌍을 돌려주게 했다. 이제 재번호와 재배선이 모두 드리프트다. 구성 **타입 이름** 리네임도 지문을 바꾼다(와이어 동일 — 의도된 보수적 드리프트, ADR-0010 §3).

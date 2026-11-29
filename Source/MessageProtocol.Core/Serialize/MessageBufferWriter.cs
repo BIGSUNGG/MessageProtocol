@@ -295,6 +295,45 @@ namespace MessageProtocol.Serialize
             _position += 4 + written;
         }
 
+        /// <summary>Writes a signed 32-bit value as ZigZag + LEB128 varint (1–5 bytes). Opt-in per member via [VarInt].</summary>
+        public void WriteVarInt(int value)
+        {
+            // ZigZag maps 0,-1,1,-2,2 to 0,1,2,3,4 so small magnitudes of either sign stay one byte.
+            WriteVarUInt((uint)((value << 1) ^ (value >> 31)));
+        }
+
+        /// <summary>Writes an unsigned 32-bit value as LEB128 varint (1–5 bytes).</summary>
+        public void WriteVarUInt(uint value)
+        {
+            EnsureCapacity(5);
+            while (value >= 0x80)
+            {
+                _buffer[_position++] = (byte)(value | 0x80);
+                value >>= 7;
+            }
+
+            _buffer[_position++] = (byte)value;
+        }
+
+        /// <summary>Writes a signed 64-bit value as ZigZag + LEB128 varint (1–10 bytes).</summary>
+        public void WriteVarLong(long value)
+        {
+            WriteVarULong((ulong)((value << 1) ^ (value >> 63)));
+        }
+
+        /// <summary>Writes an unsigned 64-bit value as LEB128 varint (1–10 bytes).</summary>
+        public void WriteVarULong(ulong value)
+        {
+            EnsureCapacity(10);
+            while (value >= 0x80)
+            {
+                _buffer[_position++] = (byte)(value | 0x80);
+                value >>= 7;
+            }
+
+            _buffer[_position++] = (byte)value;
+        }
+
         // UTF-8 upper-bound formula (max 3 bytes per char + 3-byte preamble). Same as `Encoding.GetMaxByteCount(int)`, but
         // that method returns a negative int once `charCount * 3 + 3` overflows at ~715 million characters (Known-Issues KI-22).
         const long Utf8MaxBytesPerChar = 3;

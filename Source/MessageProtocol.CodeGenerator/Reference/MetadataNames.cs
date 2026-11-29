@@ -6,6 +6,7 @@ namespace MessageProtocol.CodeGenerator.Reference
         public const string MessageKind = "MessageProtocol.MessageKind";
         public const string MessageIgnoreAttribute = "MessageProtocol.MessageIgnoreAttribute";
         public const string MessageIncludeAttribute = "MessageProtocol.MessageIncludeAttribute";
+        public const string VarIntAttribute = "MessageProtocol.VarIntAttribute";
 
         public const string MessageSerializableInterface = "MessageProtocol.Serialize.IMessageSerializable`1";
         public const string HasIdMessageSerializableInterface = "MessageProtocol.Serialize.IHasIdMessageSerializable`1";

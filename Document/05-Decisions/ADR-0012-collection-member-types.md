@@ -1,0 +1,85 @@
+---
+project: DS_MessageProtocol
+type: adr
+status: accepted
+tags: [adr, wire-format, collections, determinism, security]
+updated: 2026-11-29
+---
+
+# ADR 0012: 컬렉션·널러블 멤버 타입 — 결정적 순서와 개수 상한
+
+## Status
+
+Accepted (2026-11-29) — 구현 MP-F08, 버전 3.4.0 (minor)
+
+## Context
+
+`Dictionary<TKey,TValue>`, `HashSet<T>`, `T?`(값 타입 널러블) 멤버는 2.x 재작성 이후 줄곧 `MSGPROT006`(Error)으로 거부됐다. 실사용에서 가장 자주 요청되는 두 타입이 dictionary 와 nullable 이고, 사용자는 `List<KeyValuePair<…>>` 나 `HasValue`+`Value` 분리 멤버로 우회하고 있었다 — 와이어가 커지고, `null` 과 "빈 값" 을 구분하려고 별도 bool 멤버를 두는 코드가 양쪽에 생긴다.
+
+순진하게 `Dictionary` 를 그대로 순회하며 쓰면 **같은 데이터가 다른 바이트**가 된다: `Dictionary` 의 열거 순서는 계약이 아니고 삽입·삭제 이력과 런타임 구현에 의존한다. 그러면 같은 메시지의 프레임이 두 피어에서 달라져 바이트 비교·캐시·해시·[ADR-0010](ADR-0010-Layout-Fingerprint.md) 드리프트 검사가 모두 의미를 잃는다. 그래서 이 ADR 의 핵심 결정은 "지원한다"가 아니라 **"어떤 순서로 쓰는가"** 다.
+
+동시에 컬렉션은 적대적 프레임의 고전적 공격면이다: 개수 접두사 하나를 `int.MaxValue` 로 위조하면 4바이트 프레임이 수 GB 할당을 시도한다(`List<T>` 경로는 남은 버퍼 대조로 이미 막지만, 그 검증은 "요소 최소 크기 × 개수 ≤ 남은 바이트" 라는 하한 추정에 의존한다).
+
+## Decision
+
+### 1. 와이어 레이아웃
+
+| 멤버 타입 | 레이아웃 |
+| --------- | -------- |
+| `Dictionary<TKey,TValue>?` | `int32 count` (`-1` = null) + `count` 개의 **(key payload, value payload)** 쌍 |
+| `HashSet<T>?` | `int32 count` (`-1` = null) + `count` 개의 element payload |
+| `T?` (값 타입) | `byte tag` — `0` = null, `1` = 값 있음 — 값이 있으면 `T` payload |
+
+- 정수·문자열·중첩 객체 등 각 요소의 payload 는 기존 규칙을 그대로 따른다(재귀). `[VarInt]` 는 중첩 구조체 멤버에서도 각자의 인코딩으로 적용된다([ADR-0011](ADR-0011-varint-integer-encoding.md)).
+- `count` 는 **little-endian**. `-1` 만 null 이고 `0` 은 빈 컬렉션이다 — 음수(`-2` 이하)는 규약 위반이므로 읽기에서 `InvalidDataException`.
+- 널러블 태그 `0`/`1` 외의 값은 `InvalidDataException`. 참조 타입의 `T?`(널러블 애노테이션)는 종전과 같이 `string`·`List<T>` 등의 자체 null 규약을 쓴다 — 태그가 붙지 않는다.
+
+### 2. 결정적 순서 (계약)
+
+- **Dictionary**: 엔트리를 **키 오름차순**으로 정렬해 기록한다.
+- **HashSet**: 요소를 **오름차순**으로 정렬해 기록한다.
+- 비교자는 키/요소 타입이 `string` 이면 **`StringComparer.Ordinal`**, 그 밖에는 **`Comparer<T>.Default`** 다. 문자열에 culture 비교를 쓰면 같은 데이터가 로캘에 따라 다른 바이트가 되므로(터키어 i, 정규화 차이) 문화권 독립 비교를 계약으로 고정한다.
+- 정렬 결과 **비교자가 같다고 판정한 서로 다른 키(또는 요소)가 있으면 쓰기에서 `InvalidOperationException`** 이다. 조용히 아무 순서나 쓰면 "결정적"이라는 계약이 거짓이 되고, 프레임이 프로세스마다 달라진다. 메시지: `Dictionary '<member>' has two keys that compare equal under the wire ordering comparer…`.
+- **읽기에서 중복 키는 마지막 값이 이긴다**(`dict[key] = value`). Set 의 중복 요소는 `Add` 로 자연히 합쳐진다. 이 규칙은 테스트로 고정했다(`duplicate_keys_on_the_wire_keep_the_last_value`, `duplicate_set_elements_collapse`).
+- 키는 **정렬 가능**해야 한다: `IComparable<T>` 를 구현한 타입, 정렬 가능한 프리미티브·enum, 또는 그 널러블. 그 밖(배열, 비교 불가능한 클래스/구조체)은 컴파일 타임 **`MSGPROT022`**(Error)로 거부한다 — 런타임 예외로 미루지 않는다.
+
+### 3. 지원 범위
+
+- 지원: **구체** `System.Collections.Generic.Dictionary<TKey,TValue>`, `System.Collections.Generic.HashSet<T>`, `System.Nullable<T>`.
+- 미지원(종전대로 `MSGPROT006`): `IDictionary<,>`, `IReadOnlyDictionary<,>`, `ISet<T>`, `ConcurrentDictionary<,>`, `SortedDictionary<,>`, `SortedSet<T>`, 사용자 정의 컬렉션 타입. 인터페이스 멤버를 허용하면 역직렬화 시 구체 타입을 정할 수 없고(생성기가 임의 타입을 고르는 것 = 조용한 계약), 정렬 컬렉션은 자체 비교자 의미가 와이어 순서와 충돌한다. 필요해지면 별도 ADR.
+- 중첩 조합은 자유롭다: `List<Dictionary<int,string>>`, `Dictionary<int,int[]>`, `List<int?>`, `Dictionary<int,SelfMapNode>` 등(요소 타입이 재귀적으로 지원되면 된다).
+
+### 4. 역직렬화 안전장치
+
+1. **개수 상한** — `MessageBufferReader.DefaultMaxCollectionLength = 1_000_000`. 새 컬렉션 경로는 `ReadCollectionLength()` 를 써서 접두사를 읽고, 초과 시 **할당 전에** `InvalidDataException` 으로 실패한다. 상한은 리더 단위로 조정 가능하다: `new MessageBufferReader(buffer, maxNestingDepth, maxCollectionLength)` / `MessageBufferReader.MaxCollectionLength`. 기본값은 "정상 메시지에는 충분하고 위조 접두사로는 터무니없이 작은" 값으로 골랐다.
+   - 기존 `T[]`·`List<T>` 경로의 동작은 **바꾸지 않았다**(남은 버퍼 대조만 유지). 개수 상한을 그쪽에도 소급하면 3.4.0 이 기존에 성공하던 큰 컬렉션 프레임을 거부하게 되어 파괴적 변경이 되기 때문이다. 새 타입은 새 표면이므로 상한을 처음부터 계약으로 못박는다.
+2. **남은 버퍼 대조** — `count × (키 최소 와이어 + 값 최소 와이어) > Remaining` 이면 `EndOfStreamException`. 최소 크기 계산은 기존 `GetMinimumElementWireSize` 를 재사용하며, dictionary/set 은 4(길이 접두사), `T?` 는 `1 + T`, `[VarInt]` 멤버는 1 로 계산한다(하한이어야 하므로).
+3. **0바이트 엔트리 거부** — 키·값(또는 요소)의 최소 와이어 합이 0 이면 위 대조가 성립하지 않으므로 컴파일 타임 `MSGPROT021`(Error).
+4. **참조 키의 null 거부** — 참조 타입 키를 읽어 `null` 이면 `InvalidDataException`(dictionary 는 null 키를 허용하지 않는다).
+5. **깊이 가드** — dictionary/set value 로 자기 자신을 참조하는 값 타입(struct)은 기존 중첩 깊이 가드(`EnterNestedObject`/`LeaveNestedObject`)가 감싼다. 200단계 사슬은 `InvalidOperationException` 으로 실패하고 스택 오버플로로 죽지 않는다.
+
+### 5. 계약 노출
+
+- 지문 토큰(ADR-0010 정규 문자열): 컬렉션형이 `dictionary` / `set` / `nullable`, 제네릭 인자는 dictionary 의 `키+값`, set 의 요소, nullable 의 underlying.
+- 기존 지문은 **하나도 바뀌지 않는다** — 이 타입들은 3.3.x 에서 `MSGPROT006` 이라 지문에 등장한 적이 없으므로 새 토큰과 충돌할 수 없다.
+- `MessageContract`/골든 스냅샷 스키마는 그대로다(신규 메시지 행만 추가된다).
+
+### 6. 버전 정책
+
+**3.4.0 (minor).** 이 타입들을 쓰는 메시지는 3.4.0 이전에는 **컴파일되지 않았으므로**, 기존에 배포된 프레임·지문·골든과 충돌하는 경우가 존재할 수 없다. "기존 레이아웃 불변" 이 성립한다. 반대로 3.4.0 에서 컴파일한 새 메시지를 3.3.x 피어가 받으면 그 타입 자체가 없어 배달 단계에서 실패한다(프레임 해석 이전의 문제이므로 이 ADR 범위 밖 — 배포 순서로 해결한다).
+
+## Alternatives considered
+
+- **삽입 순서 보존.** `Dictionary` 는 삽입 순서를 보존하지 않는다(내부 버킷·재해시·삭제 후 재삽입). "삽입 순서" 를 계약으로 만들려면 별도 순서 목록을 와이어에 넣어야 하고, 그러면 dictionary 가 list+index 두 배 크기가 된다. 기각.
+- **정렬 없이 해시 순서로.** 런타임·프로세스마다 달라진다(문자열 해시 무작위화). 즉시 기각.
+- **`SortedDictionary` 만 지원.** 사용자가 타입을 바꿔야 한다 — 실제 요청은 `Dictionary` 였다.
+- **중복 키를 `InvalidDataException` 으로 거부.** 손상 프레임과 "마지막 값 승리" 라는 관용 규칙 중 후자를 택했다: 서버가 같은 키를 두 번 보내는 것은 흔한(그리고 합법적인) 패턴이고, 결정성 계약은 이미 쓰기 쪽에서 지켜진다. 문서·테스트로 고정.
+- **개수 상한을 메시지별 속성으로.** 상한은 신뢰 경계의 성질이지 메시지의 성질이 아니다. 리더 단위(수신 측 정책)가 맞다. 기각.
+
+## Consequences
+
+- Dictionary/set 직렬화는 정렬 때문에 `O(n log n)` 이고, 엔트리 배열 하나를 할당한다(`Dictionary<TKey,TValue>.CopyTo` 는 netstandard2.1 공개 API 가 아니어서 `foreach` 로 채운다). 프레임 단위 메시지에서 n 은 작고, 대신 바이트 결정성이 확보된다.
+- 읽기 쪽은 개수 상한 덕분에 위조 접두사로 거대 할당을 유도할 수 없다. 반대로 **정당하게 100만 개를 넘는** dictionary/set 은 리더 상한을 올려야 한다(예외 메시지가 생성자 사용법을 안내한다).
+- 비교자 규칙(`string` → Ordinal)은 공개 계약이다 — 바꾸면 기존 dictionary/set 프레임의 바이트 순서가 바뀌므로 지문·바이트 비교가 깨진다.
+- `MSGPROT022`·`MSGPROT021`·`MSGPROT006` 세 진단이 이 표면의 경계를 정의한다: 정렬 불가 키 / 0바이트 엔트리 / 미지원 컨테이너.
+- `T?` 태그 1바이트는 `bool HasValue + T` 두 멤버로 우회하던 종전 패턴과 와이어 크기가 같고(둘 다 1바이트 태그), 대신 선언이 하나로 줄고 `null` 표현이 타입에 담긴다.

@@ -7,7 +7,7 @@ namespace MessageProtocol.CodeGenerator.Generate
     internal static partial class MessageSerializeCodeEmitter
     {
         /// <summary>Per-member serialize/deserialize code emitter.</summary>
-        internal static class Member
+        internal static partial class Member
         {
             public static string EmitSerialize(
                 MemberMetadata member,
@@ -19,6 +19,20 @@ namespace MessageProtocol.CodeGenerator.Generate
                 // EscapedName keeps keyword identifiers verbatim (`@event`) — the symbol name alone would be `event`.
                 string memberAccess = $"{instanceExpression}.{member.EscapedName}";
                 Location location = member.Symbol.Locations.FirstOrDefault() ?? Location.None;
+
+                // [VarInt] replaces the fixed-width write for exactly one member (ADR-0011). Member-level, so a nested
+                // struct's payload helper inherits the encoding of its own members without a second code path.
+                if (member.UsesVarInt)
+                {
+                    if (!MemberMetadata.SupportsVarInt(member.Type))
+                    {
+                        state.ReportVarIntNotSupported(location, GetTypeDisplayName(member.Type), member.Name);
+                        return string.Empty;
+                    }
+
+                    return $"{indent}{GetVarIntWriteStatement(member.Type, memberAccess)}\n";
+                }
+
                 return EmitSerializeValue(member.Type, memberAccess, indent, graph, state, location, member.Name);
             }
 
@@ -38,6 +52,17 @@ namespace MessageProtocol.CodeGenerator.Generate
                 {
                     state.ReportNotAssignable(location, GetTypeDisplayName(member.Type), member.Name);
                     return string.Empty;
+                }
+
+                if (member.UsesVarInt)
+                {
+                    if (!MemberMetadata.SupportsVarInt(member.Type))
+                    {
+                        state.ReportVarIntNotSupported(location, GetTypeDisplayName(member.Type), member.Name);
+                        return string.Empty;
+                    }
+
+                    return $"{indent}{memberAccess} = {GetVarIntReadExpression(member.Type)};\n";
                 }
 
                 return EmitDeserializeValue(member.Type, memberAccess, indent, graph, state, location, member.Name);
@@ -94,6 +119,12 @@ namespace MessageProtocol.CodeGenerator.Generate
                     return primitiveWrite;
                 }
 
+                // 1.2) Nullable<T> value members (ADR-0012): 1-byte tag, then the underlying payload.
+                if (SerializationGraph.TryGetNullableUnderlying(typeSymbol, out var nullableUnderlyingType))
+                {
+                    return EmitNullableWrite(nullableUnderlyingType, valueExpression, indent, graph, state, diagnosticLocation, memberDisplayName);
+                }
+
                 // 1.5) Type parameters: runtime message dispatch (only registered message types can appear as T).
                 if (typeSymbol is ITypeParameterSymbol)
                 {
@@ -111,7 +142,18 @@ namespace MessageProtocol.CodeGenerator.Generate
                     return EmitArrayWrite(arrayType, valueExpression, indent, graph, state, diagnosticLocation, memberDisplayName);
                 }
 
-                // 3) List<T> / IList<T>
+                // 3) Dictionary<TKey,TValue> / HashSet<T> (ADR-0012): count prefix, entries in sorted key order.
+                if (SerializationGraph.TryGetDictionaryTypes(typeSymbol, out var dictionaryKeyType, out var dictionaryValueType))
+                {
+                    return EmitDictionaryWrite(dictionaryKeyType, dictionaryValueType, valueExpression, indent, graph, state, diagnosticLocation, memberDisplayName);
+                }
+
+                if (SerializationGraph.TryGetSetElementType(typeSymbol, out var setElementType))
+                {
+                    return EmitSetWrite(setElementType, valueExpression, indent, graph, state, diagnosticLocation, memberDisplayName);
+                }
+
+                // 4) List<T> / IList<T>
                 if (SerializationGraph.TryGetCollectionElementType(typeSymbol, out var collectionElementType)
                     && typeSymbol is INamedTypeSymbol listType
                     && listType.IsGenericType)
@@ -119,13 +161,13 @@ namespace MessageProtocol.CodeGenerator.Generate
                     return EmitListWrite(typeSymbol, collectionElementType, valueExpression, indent, graph, state, diagnosticLocation, memberDisplayName);
                 }
 
-                // 4) In-graph types (messages and nested objects alike)
+                // 5) In-graph types (messages and nested objects alike)
                 if (graph.TryGetSerializableObjectType(typeSymbol, out var inGraphModel))
                 {
                     return EmitInGraphMessageWrite(inGraphModel, valueExpression, indent, state);
                 }
 
-                // 5) Message types outside the graph (other assemblies etc.) — delegate to static Serialize.
+                // 6) Message types outside the graph (other assemblies etc.) — delegate to static Serialize.
                 //    Except abstract message types (e.g. abstract [Message(MessageKind.Parent)]) get no static
                 //    Serialize/Deserialize emitted (MSGPROT010 family — not instantiable), so delegation code would
                 //    break the consumer build with CS0117. Instead, runtime message dispatch writes the *concrete*
@@ -154,6 +196,11 @@ namespace MessageProtocol.CodeGenerator.Generate
                     return primitiveRead;
                 }
 
+                if (SerializationGraph.TryGetNullableUnderlying(typeSymbol, out var nullableUnderlyingType))
+                {
+                    return EmitNullableRead(nullableUnderlyingType, targetExpression, indent, graph, state, diagnosticLocation, memberDisplayName);
+                }
+
                 if (typeSymbol is ITypeParameterSymbol)
                 {
                     return EmitRuntimeDispatchRead(typeSymbol, targetExpression, indent, state);
@@ -167,6 +214,16 @@ namespace MessageProtocol.CodeGenerator.Generate
                     }
 
                     return EmitArrayRead(arrayType, targetExpression, indent, graph, state, diagnosticLocation, memberDisplayName);
+                }
+
+                if (SerializationGraph.TryGetDictionaryTypes(typeSymbol, out var dictionaryKeyType, out var dictionaryValueType))
+                {
+                    return EmitDictionaryRead(dictionaryKeyType, dictionaryValueType, targetExpression, indent, graph, state, diagnosticLocation, memberDisplayName);
+                }
+
+                if (SerializationGraph.TryGetSetElementType(typeSymbol, out var setElementType))
+                {
+                    return EmitSetRead(setElementType, targetExpression, indent, graph, state, diagnosticLocation, memberDisplayName);
                 }
 
                 if (SerializationGraph.TryGetCollectionElementType(typeSymbol, out var collectionElementType)
@@ -999,6 +1056,19 @@ namespace MessageProtocol.CodeGenerator.Generate
                     return 4;
                 }
 
+                // 4.2) Dictionary/HashSet (ADR-0012) are the same length-prefixed shape.
+                if (SerializationGraph.TryGetDictionaryTypes(typeSymbol, out _, out _) ||
+                    SerializationGraph.TryGetSetElementType(typeSymbol, out _))
+                {
+                    return 4;
+                }
+
+                // 4.5) T? (ADR-0012) is a 1-byte tag plus the underlying payload (which may itself be 0 bytes).
+                if (SerializationGraph.TryGetNullableUnderlying(typeSymbol, out var nullableUnderlyingType))
+                {
+                    return 1 + GetMinimumElementWireSize(nullableUnderlyingType, graph, inProgress, memo);
+                }
+
                 // 5) In-graph payloads.
                 if (graph.TryGetSerializableObjectType(typeSymbol, out var model))
                 {
@@ -1019,7 +1089,9 @@ namespace MessageProtocol.CodeGenerator.Generate
                     int sum = 0;
                     foreach (var member in TypeMetadata.GetWireMembers(model.Metadata))
                     {
-                        sum += GetMinimumElementWireSize(member.Type, graph, inProgress, memo);
+                        // A [VarInt] member can occupy a single byte, so its fixed width would over-estimate the bound and
+                        // the callers reject legal frames with it (ADR-0011).
+                        sum += member.UsesVarInt ? 1 : GetMinimumElementWireSize(member.Type, graph, inProgress, memo);
                     }
 
                     inProgress.Remove(typeSymbol);

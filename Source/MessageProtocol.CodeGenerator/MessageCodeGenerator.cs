@@ -241,6 +241,8 @@ namespace MessageProtocol.CodeGenerator
                     {
                         UnsupportedMemberKind.NotAssignable => DiagnosticDescriptors.NotAssignableMember,
                         UnsupportedMemberKind.ZeroWireElement => DiagnosticDescriptors.ZeroWireElementType,
+                        UnsupportedMemberKind.KeyNotOrdered => DiagnosticDescriptors.CollectionKeyNotOrdered,
+                        UnsupportedMemberKind.VarIntNotSupported => DiagnosticDescriptors.VarIntTypeNotSupported,
                         _ => DiagnosticDescriptors.UnsupportedMemberType,
                     };
                     context.ReportDiagnostic(Diagnostic.Create(

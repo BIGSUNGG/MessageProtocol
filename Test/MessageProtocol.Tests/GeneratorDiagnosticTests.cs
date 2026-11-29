@@ -134,11 +134,12 @@ public class GeneratorDiagnosticTests
     [Fact]
     public void MSGPROT006_unsupported_member_type()
     {
+        // `object` has no serializable shape; Dictionary/HashSet/nullable stopped being examples of this in 3.4.0.
         var (diagnostics, _) = RunGenerator(Header + """
             [Message(MessageKind.Standalone, 1)]
             public partial class BadMember
             {
-                public System.Collections.Generic.Dictionary<string, int>? Map { get; set; }
+                public object? Value { get; set; }
             }
             """ + Footer);
 
@@ -1071,7 +1072,7 @@ public class GeneratorDiagnosticTests
             [Message(MessageKind.NonId)]
             public partial class BothRulesMessage
             {
-                public System.Collections.Generic.Dictionary<string, int>? Bad { get; }
+                public object? Bad { get; }
             }
             """ + Footer);
 
@@ -1087,7 +1088,7 @@ public class GeneratorDiagnosticTests
             [Message(MessageKind.NonId)]
             public partial class TwoMembersMessage
             {
-                public System.Collections.Generic.Dictionary<string, int>? Unsupported { get; set; }
+                public object? Unsupported { get; set; }
                 public int ReadOnly { get; }
             }
             """ + Footer);

@@ -36,6 +36,9 @@ namespace MessageProtocol.CodeGenerator.Generate
             // Shares the derived-type `new` rule with MessageId — a base message type emits the same const, and hiding it
             // without `new` is CS0108 inside generated code.
             sb.AppendLine($"{declarationIndent}    public {staticHidingModifier}const string LayoutFingerprint = \"{LayoutFingerprint.Compute(typeMeta, serializationGraph, conflicts)}\";");
+            // Per-member integer encoding in words (ADR-0011) — the runtime catalog exposes it via GetWireLayout; the
+            // fingerprint already covers it, but a hash cannot tell an operator *which* member diverged.
+            sb.AppendLine($"{declarationIndent}    public {staticHidingModifier}const string WireLayout = \"{LayoutFingerprint.ComputeWireLayout(typeMeta)}\";");
             if (typeMeta.CanUseModuleInitializer)
             {
                 sb.AppendLine($"{declarationIndent}    {Method.EmitOnModuleInitialize(typeMeta, indent + "     ", consumerAssembly, serializationGraph)}");

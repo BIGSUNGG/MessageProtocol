@@ -208,6 +208,86 @@
     "layoutFingerprint": "5140abd91e6017e5"
   },
   {
+    "messageId": 536871082,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.CollectionMemberMessage",
+    "layoutFingerprint": "b5a75cc107bc74ae"
+  },
+  {
+    "messageId": 536871083,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.NullableMemberMessage",
+    "layoutFingerprint": "5729407ecd73d714"
+  },
+  {
+    "messageId": 536871084,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.ComparableKeyMessage",
+    "layoutFingerprint": "495062ae6d313ce1"
+  },
+  {
+    "messageId": 536871085,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.SelfMapNode",
+    "layoutFingerprint": "e14f86587a12d4e9"
+  },
+  {
+    "messageId": 536871086,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.VarIntMessage",
+    "layoutFingerprint": "7f7a6cc89fd51bf2"
+  },
+  {
+    "messageId": 536871087,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.DictionaryOnlyMessage",
+    "layoutFingerprint": "4389110d868d5648"
+  },
+  {
+    "messageId": 536871088,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.CompositeIgnoreMessage",
+    "layoutFingerprint": "d0f3d13c76535885"
+  },
+  {
+    "messageId": 536871089,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.AmbiguousKeyMessage",
+    "layoutFingerprint": "a63b8d96b75f2cde"
+  },
+  {
+    "messageId": 536871090,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.VarIntNestedMessage",
+    "layoutFingerprint": "ceb2b3f8a06b955f"
+  },
+  {
+    "messageId": 536871091,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.StringKeyMessage",
+    "layoutFingerprint": "210d83421d9c0160"
+  },
+  {
     "messageId": 536871812,
     "classId": 0,
     "kind": "Standalone",

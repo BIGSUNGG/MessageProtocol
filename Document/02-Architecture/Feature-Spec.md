@@ -52,7 +52,8 @@ updated: 2026-11-29
 | 프리미티브 | `bool, byte, sbyte, short, ushort, int, uint, long, ulong, float, double, decimal, char` |
 | 문자열 | `string` (nullable 허용) |
 | 열거형 | underlying 프리미티브로 직렬화 |
-| 컬렉션 | 1차원 배열 `T[]`, `List<T>`, `IList<T>` (요소 타입은 재귀적으로 위 규칙 적용) |
+| 컬렉션 | 1차원 배열 `T[]`, `List<T>`, `IList<T>`, `Dictionary<TKey,TValue>`, `HashSet<T>` (요소 타입은 재귀적으로 위 규칙 적용 — [ADR-0012](../05-Decisions/ADR-0012-collection-member-types.md)) |
+| 널러블 값 타입 | `T?` (`T` 는 프리미티브·enum·중첩 구조체 등 지원 타입 — 1바이트 태그 + 값) |
 | 중첩 메시지 | 직렬화 대상 객체 멤버 (그래프 수집) |
 | 다형 멤버 | 추상 메시지 타입 멤버 — 런타임 디스패치로 구체 요소를 헤더째 기록 |
 | 순환 참조 | 객체 아이디 백레퍼런스로 처리 (무한 루프 없이 round-trip). null 참조는 `ReferenceKind.Null` 로 쓰고 추적 컨텍스트에 등록하지 않는다(등록 시 id 중복 발급 — Known-Issues KI-30) |
@@ -86,6 +87,7 @@ decimal 와이어 16바이트는 재해석 전에 flags 를 검증한다 — 스
 |------|------|
 | `MessageIgnore` | 직렬화 제외 |
 | `MessageInclude` | 직렬화 포함 힌트 |
+| `VarInt` | `int`/`uint`/`long`/`ulong` 멤버를 옵트인 가변 길이로 기록 (미부여 = 종전 고정폭 — [ADR-0011](../05-Decisions/ADR-0011-varint-integer-encoding.md)) |
 
 ## F5. 코드 생성기 (컴파일 타임)
 
@@ -178,8 +180,8 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 
 | 기능 | 현재 상태 | 구현 시 고려 사항 |
 | ------ | ------ | ------ |
-| `Dictionary`·nullable 값 타입 등 멤버 타입 추가 | 미지원 — 스펙 동결 | 신규 멤버 타입 규격 추가. 별도 결정(05-ADR)으로 확장 |
-| 컴팩트 정수 인코딩(varint) | 미지원 — 고정폭 | **와이어 형식 변경을 수반** — 기존 프레임 호환(2.3.9)·버전 정책과 함께 결정 필요. 작은 정수 위주 메시지에서 와이어 절반 수준 절약 vs 인코딩 분기 비용 트레이드오프 |
+| ~~`Dictionary`·nullable 값 타입 등 멤버 타입 추가~~ | **구현됨 (3.4.0)** — `Dictionary<TKey,TValue>`·`HashSet<T>`·`T?` (F14, [ADR-0012](../05-Decisions/ADR-0012-collection-member-types.md)) | 결정적 순서(키 정렬)·개수 상한·정렬 가능 키를 계약으로 고정했다 |
+| ~~컴팩트 정수 인코딩(varint)~~ | **구현됨 (3.4.0)** — `[VarInt]` 옵트인 (F15, [ADR-0011](../05-Decisions/ADR-0011-varint-integer-encoding.md)) | 와이어 형식은 기존 바이트 불변 + 옵트인 멤버만 가변. 지문에 `:varint` 토큰 |
 | 스트리밍 I/O (`Stream`·`PipeWriter`·비동기) | 미지원 — `byte[]`/Span 완결 버퍼 동기 API 만 | API 수준 추가로 와이어 무영향. 대형 스트림 처리·파일 I/O 대응 |
 | 기존 인스턴스 역직렬화(Overwrite) | 미지원 — 항상 새 인스턴스 | API 수준 추가로 와이어 무영향. 오브젝트 풀링 서버의 역직렬화 무할당 경로 |
 
@@ -237,6 +239,43 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | 무예외 계약 | 깨진 입력 100케이스 무작위 루프 + 실제 프레임의 모든 잘림 길이에서 예외 0 (테스트로 고정) |
 
 검증: `Test/MessageProtocol.Tests/Frames/MessageFrameTests.cs` 12건 — 정상(Standalone·NonId·제네릭)·카테고리 니블·실패 5형태(빈/짧은/제네릭 잘림/flag 니블 오류 2종)·잘림 루프·헤더만 있는 ID 프레임 허용·덤프 골든 3종·디스패치 전용 등록 표기·깨진 입력 100케이스. 이빨 확인: `TryPeek` 이 해독한 `headerSize` 를 무시하도록 되돌리면 6건이 실패한다. `TryValidate` 에 payload 길이 불변식을 다시 넣으면 `Validate_Accepts_A_Header_Only_Id_Frame_Because_Payload_Rules_Need_A_Type` 가 실패한다.
+
+## F14. 컬렉션·널러블 멤버 타입 (MP-F08 · 3.4.0)
+
+| 항목 | 스펙 |
+| ----- | ---- |
+| 와이어 레이아웃 | `Dictionary<TKey,TValue>?` = `int32 count`(`-1`=null) + (key,value) 쌍들, `HashSet<T>?` = `int32 count`(`-1`=null) + 요소들, `T?` = `byte tag`(0=null, 1=값) + 값 payload |
+| 결정적 순서 | **계약** — dictionary 엔트리는 키 오름차순, set 요소는 오름차순. 비교자는 `string` 이면 `StringComparer.Ordinal`, 그 밖에는 `Comparer<T>.Default`. **삽입 순서에 의존하지 않는다** |
+| 정렬 불가 키 | `IComparable<T>` 미구현 타입·배열 키는 컴파일 타임 **`MSGPROT022`**(Error) |
+| 비교자 동률 | 서로 다른 두 키가 비교자 기준 동일하면 쓰기에서 `InvalidOperationException` (순서가 결정적이지 않음을 조용히 감추지 않는다) |
+| 중복 | 읽기: 중복 키는 **마지막 값 승리**(`dict[key]=value`), set 중복 요소는 `Add` 로 합쳐진다 |
+| 지원 컨테이너 | **구체** `Dictionary<,>`·`HashSet<>`·`Nullable<T>` 만. `IDictionary<,>`·`ISet<>`·`SortedDictionary<,>`·사용자 컬렉션은 종전대로 `MSGPROT006` |
+| 개수 상한 | `MessageBufferReader.DefaultMaxCollectionLength = 1_000_000`. 새 컬렉션 경로는 `ReadCollectionLength()` 로 접두사를 읽어 **할당 전에** 초과를 `InvalidDataException` 으로 거부. 리더 단위 조정: `new MessageBufferReader(buffer, maxNestingDepth, maxCollectionLength)` · `MaxCollectionLength`. 기존 `T[]`·`List<T>` 경로는 종전 남은-버퍼 대조만 유지(**동작 불변**) |
+| 남은 버퍼 대조 | `count × (키 최소 + 값 최소) > Remaining` → `EndOfStreamException`. 합이 0 이면 컴파일 타임 `MSGPROT021` |
+| 참조 키 null | 읽기에서 `InvalidDataException` |
+| 깊이 가드 | dictionary/set value 로 자기 자신을 참조하는 struct 는 기존 중첩 깊이 가드가 감싼다(200단계 사슬 → `InvalidOperationException`, 스택 오버플로 없음) |
+| 지문 | 컬렉션형 토큰 `dictionary`/`set`/`nullable`, 제네릭 인자 = dictionary `키+값`·set 요소·nullable underlying. 기존 지문 불변(이 타입들은 3.3.x 에서 MSGPROT006 이라 지문에 없었다) |
+| 버전 | **3.4.0 (minor)** — 기존에 컴파일되던 메시지의 바이트·지문이 전부 불변 |
+
+검증: `Test/MessageProtocol.Tests/CompositeMemberTests.cs` 21건 + 픽스처 `CompositeFixtures.cs`(170~179). 삽입 순서 무관 동일 바이트, 키 오름차순 바이트 단언, Ordinal 문자열 순서, null vs 빈 구분, 중복 키 마지막 승리(수제 프레임), 중복 요소 합침, 기본/가변 개수 상한, 비교자 동률 예외, `MSGPROT022`(비교 불가 키·배열 키)·`MSGPROT006`(인터페이스 멤버) 진단, 자기참조 60단계 왕복·200단계 거부.
+
+## F15. varint 정수 인코딩 (MP-F09 · 3.4.0)
+
+| 항목 | 스펙 |
+| ----- | ---- |
+| 대상 | `[VarInt]` 를 붙인 `int`/`uint`/`long`/`ulong` 멤버만. 미부여 멤버·미부여 메시지는 **바이트 단위로 종전과 동일** |
+| 부호 처리 | 부호 있는 정수는 **ZigZag** 후 base-128(`0→0, -1→1, 1→2, -2→3`), 부호 없는 정수는 그대로 base-128 |
+| 바이트 상한 | `int`/`uint` 최대 5바이트(마지막 바이트 하위 4비트만), `long`/`ulong` 최대 10바이트(마지막 바이트 하위 1비트만) |
+| 손상 거부 | 값 폭 초과 비트 또는 마지막 허용 바이트의 계속 비트 → `InvalidDataException`, 절단 → `EndOfStreamException` |
+| 지원 밖 타입 | `[VarInt]` 를 enum·`short`·`decimal`·`string` 등에 붙이면 컴파일 타임 **`MSGPROT023`**(Error) — enum 은 암묵 확장하지 않는다 |
+| 지문 | 옵트인 멤버의 멤버 토큰 뒤에 `:varint` 추가. 기존 지문 불변 |
+| 카탈로그 노출 | 생성 `public const string WireLayout = "Name:Type:varint|fixed;…"` + `MessageCatalog.GetWireLayout(uint messageId)`(미등록 `null`). `MessageContract` 스키마는 불변 |
+| 하한 계산 | `GetMinimumElementWireSize` 는 varint 멤버를 **1바이트**로 센다(합법 프레임 거부 방지) |
+| 버전 | **3.4.0 (minor)** — 옵트인이라 기존 프레임·지문 불변. `[VarInt]` 를 쓴 메시지 프레임은 3.3.x 가 해석할 수 없지만 그런 메시지 자체가 3.4.0 에서 처음 생긴다 |
+
+와이어 예 — `VarIntMessage`(Small/Negative/Unsigned/Long/ULong varint + Fixed 고정폭): 전부 0 이면 `4(헤더)+1+1+1+1+1+4 = 13`바이트, `Small=1` 은 `0x02`, `Small=64` 는 `0x80 0x01`, `Unsigned=300` 은 `0xAC 0x02`, `ULong=ulong.MaxValue` 는 `FF`×9 + `0x01`.
+
+검증: `Test/MessageProtocol.Tests/VarIntTests.cs` 17건 — 1바이트 폭·64 경계·ZigZag 부호·비부호 직접 인코딩·미부여 멤버 고정폭·경계 왕복·10바이트 최대·중첩 구조체 상속·5/10바이트 오버플로 거부·절단 `EndOfStreamException`·`WireLayout` 노출·지문 변화(varint vs 고정폭, int vs long)·`MSGPROT023`(string·enum).
 
 ## 관련
 

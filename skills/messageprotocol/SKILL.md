@@ -20,7 +20,7 @@ MessageProtocol is a source-generated binary message serialization library for a
 - **Wire format**: compact binary headers (1–7 bytes) + little-endian payload, strict UTF-8 strings.
 - **Namespaces**: attributes and enums live in `MessageProtocol`; the serializer lives in `MessageProtocol.Serialize`.
 
-Use it when you control both peers of a protocol and want the fastest, lowest-allocation serialization with a built-in message header (framing + type check). Do **not** expect schema evolution, `Dictionary<,>` members, or nullable value types — all rejected at compile time by design.
+Use it when you control both peers of a protocol and want the fastest, lowest-allocation serialization with a built-in message header (framing + type check). Do **not** expect schema evolution — all rejected at compile time by design.
 
 ## Quick Start
 
@@ -118,12 +118,18 @@ public partial class Envelope<T>
 | Primitives | `bool`, `byte`, `sbyte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `float`, `double`, `decimal`, `char` |
 | String | `string` (nullable allowed) |
 | Enums | Serialized as their underlying primitive |
-| Collections | 1-D `T[]`, `List<T>`, `IList<T>` (element types follow these rules recursively); `byte[]` as raw length + contents |
+| Collections | 1-D `T[]`, `List<T>`, `IList<T>`, `Dictionary<TKey,TValue>`, `HashSet<T>` (element types follow these rules recursively); `byte[]` as raw length + contents |
+| Nullable value types | `T?` for a supported value type — one tag byte (0 null / 1 value) plus the value |
+| Integer encoding | Fixed-width by default; `[VarInt]` on `int`/`uint`/`long`/`ulong` opts into base-128 (signed values ZigZag) |
 | Nested messages | Serializable objects as members (object graph) |
 | Polymorphic members | **Abstract** message-typed members — the concrete element is written with its header, so the receiver restores the exact derived type |
 | References | Cyclic and shared references round-trip via object-ID back-references (no infinite loops, identity preserved) |
 
-Anything else (`Dictionary<,>`, nullable value types, …) is rejected with MSGPROT006 — nothing is silently skipped. Members must have a setter the generator can call (get-only / init-only / read-only fail with MSGPROT011) and the message type must be concrete with a parameterless constructor (abstract types and positional records fail with MSGPROT010).
+Anything else (interface-typed containers `IDictionary<,>`/`ISet<>`, `SortedDictionary<,>`, `SortedSet<>`, tuples, plain classes) is rejected with MSGPROT006 — nothing is silently skipped. Members must have a setter the generator can call (get-only / init-only / read-only fail with MSGPROT011) and the message type must be concrete with a parameterless constructor (abstract types and positional records fail with MSGPROT010).
+
+**Dictionary/set ordering is a contract**: entries are written in ascending key/element order (`StringComparer.Ordinal` for strings, `Comparer<T>.Default` otherwise), so identical data yields identical bytes regardless of insertion history. Two distinct keys that compare equal under that comparer make serialization throw `InvalidOperationException` instead of emitting an arbitrary order. Incoming duplicate keys keep the **last** value; set duplicates collapse. Counts are validated against `MessageBufferReader.DefaultMaxCollectionLength` (1,000,000) before allocating — raise per reader with `new MessageBufferReader(buffer, maxNestingDepth, maxCollectionLength)`.
+
+**`[VarInt]`** changes the layout fingerprint (a `:varint` token) and shows up in `MessageCatalog.GetWireLayout(id)`; leaving it off keeps the old bytes exactly. Verify the encoding you ship with `MessageCatalog.GetWireLayout` or `WireLayout` in a test.
 
 **Serialization order = wire order**: members are written in declaration order, base-class chain first (root down). This order is part of wire compatibility — never reorder members of a shipped message type.
 
@@ -156,9 +162,10 @@ Choose the **generic** path when the static type is known (fastest, no boxing); 
 | `MessageContract` (readonly record struct) | — | `MessageId`, `ClassId`, `Kind`, `Category`, `TypeName`, `LayoutFingerprint` |
 | `MessageCatalog.Snapshot()` | `IReadOnlyList<MessageContract>` | Every declared contract, ascending by `MessageId` |
 | `MessageCatalog.Contains(id)` / `GetTypeName(id)` | `bool` / `string?` | Is this id a declared contract / what type is it |
+| `MessageCatalog.GetWireLayout(id)` | `string?` | Per-member integer encoding, e.g. `"Value:int:fixed;Score:long:varint"` (generated `WireLayout` constant); `null` when the id is not a declared contract |
 | `MessageCatalog.Verify(expected)` | `IReadOnlyList<string>` | Human-readable differences vs. an expected snapshot — **never throws**; empty list = match. `expected` is the authority for declared contracts: an id it lists twice is reported as an error line |
 
-**Layout fingerprint.** The generator emits `public const string LayoutFingerprint = "<16 hex>";` on every generated message type — SHA-256 (first 8 bytes) of a canonical string over the root type plus every reachable graph type, in declaration kind + wire member order, plus the `constructions:<ClassId>:<construction type>[,…]` pairs for a generic declaration (carrier-placed attributes in the same compilation included). A member reorder, type change, field add/remove, construction renumber, or ClassId swap between two constructions changes it; a comment, extra method, renamed member, or field↔property swap does **not** (wire identical). A carrier placed in another assembly is outside the declaration's compilation, so its ClassId change does not move this constant — compare runtime `GetGenericClassId` maps for that split. Spec: `Document/05-Decisions/ADR-0010-Layout-Fingerprint.md`.
+**Layout fingerprint.** The generator emits `public const string LayoutFingerprint = "<16 hex>";` on every generated message type — SHA-256 (first 8 bytes) of a canonical string over the root type plus every reachable graph type, in declaration kind + wire member order, plus the `constructions:<ClassId>:<construction type>[,…]` pairs for a generic declaration (carrier-placed attributes in the same compilation included). A member reorder, type change, field add/remove, construction renumber, or ClassId swap between two constructions changes it; a comment, extra method, renamed member, or field↔property swap does **not** (wire identical). A carrier placed in another assembly is outside the declaration's compilation, so its ClassId change does not move this constant — compare runtime `GetGenericClassId` maps for that split. Since 3.4.0 each member token also carries its container shape (`dictionary`/`set`/`nullable`) and `:varint` when the member opted into varint, so an encoding or container change moves the fingerprint while the default fixed-width layout of older messages stays byte-identical. Spec: `Document/05-Decisions/ADR-0010-Layout-Fingerprint.md`.
 
 **Only declared contracts appear**: generated `[Message]` types (those carrying the constant). Types registered at runtime through `RegisterType` and `NonId` messages (no wire MessageId) are not contracts. A generic message **with at least one construction registration** appears once as its open declaration (`ClassId` 0); its closed constructions share that MessageId and add no row — the ClassId exists only on the wire. Rows are keyed by MessageId alone, so two different generic declarations sharing a MessageId collapse into one row: the definition registered first wins (module-initializer order), the other declaration stays outside the catalog and the drift gate, and `MessageFrame.FormatDump` labels its frames with the surviving definition's name. The generator accepts that shape today — a guard would make currently compiling code fail to build, so it is a documented limitation and a candidate for a future diagnostic.
 
@@ -207,7 +214,7 @@ The generator reports misuse at compile time. Codes 007 and 009 are unassigned. 
 | MSGPROT003 | Element message has no root message in its hierarchy | Inherit a `[Message]` root |
 | MSGPROT004 | Root message inherits another root | Only one root per hierarchy |
 | MSGPROT005 | Attribute value out of range | `id`/`ClassId` must be `0 .. 2^24-1` (16777215) |
-| MSGPROT006 | Unsupported member type (e.g. `Dictionary<,>`, nullable value type) | Change the member type or `[MessageIgnore]` it |
+| MSGPROT006 | Unsupported member type (e.g. `IDictionary<,>`, `SortedDictionary<,>`, tuple, plain class) | Change the member type (concrete `Dictionary<,>`/`HashSet<T>` work) or `[MessageIgnore]` it |
 | MSGPROT008 | Invalid `[GenericMessage]` declaration | Check `typeof(...)` construction and `ClassId` |
 | MSGPROT010 | Type not constructible (abstract, positional record, or `ref struct`) | Use a concrete non-ref type with a parameterless constructor |
 | MSGPROT011 | Member has no assignable setter (get-only/init-only/read-only) | Add a setter; use a settable property or field |
@@ -220,7 +227,9 @@ The generator reports misuse at compile time. Codes 007 and 009 are unassigned. 
 | MSGPROT018 | `[Message]` arguments don't match the kind (e.g. `NonId` with `id`/`category`) | Remove the extra arguments |
 | MSGPROT019 | The type (or a containing type) is `private`/`protected`, so the generated `[ModuleInitializer]` would be a CS8814 error inside code you cannot edit | Make the type and its containers `public`, `internal` or `protected internal` — or register manually with `RegisterType` / `RegisterGenericConstruction` |
 | MSGPROT021 | A collection member's element type has no serialized members (zero wire bytes) — the length guard cannot bound anything, so every frame of that type would be rejected as truncated | Give the element type a serialized member, or drop the collection member |
-| MSGPROT020 | A user member's name collides with a member the generator also declares (`MessageId`, `Initialize`, `Serialize`, `Deserialize`, or one of the four helper prefixes `__WritePayload_`, `__PopulatePayload_`, `__ReadPayload_`, `__CreateInstance_`) with a matching signature | Rename the member |
+| MSGPROT020 | A user member's name collides with a member the generator also declares (`MessageId`, `LayoutFingerprint`, `WireLayout`, `Initialize`, `Serialize`, `Deserialize`, or one of the four helper prefixes `__WritePayload_`, `__PopulatePayload_`, `__ReadPayload_`, `__CreateInstance_`) with a matching signature | Rename the member |
+| MSGPROT022 | A `Dictionary`/`HashSet` key (element) type cannot be ordered, so the wire order would be nondeterministic | Make the key `IComparable<T>`/an ordering primitive/enum, or `[MessageIgnore]` the member |
+| MSGPROT023 | `[VarInt]` on a member that is not `int`/`uint`/`long`/`ulong` (enums are not implicitly widened) | Remove `[VarInt]` or change the member type |
 
 ### Runtime exceptions
 
@@ -229,7 +238,7 @@ The generator reports misuse at compile time. Codes 007 and 009 are unassigned. 
 | `InvalidDataException` | Deserializing hostile/corrupt data: a non-empty buffer shorter than the id/generic header, boolean bytes other than 0/1, collection length prefixes other than -1 or >=0, foreign-type bytes, forged headers, a generic frame whose **construction ClassId** does not match the requested construction (same declaration MessageId, registered ClassId mismatch), out-of-range reference tags, invalid UTF-8, negative string-length prefixes (other than the `-1` null marker), invalid `decimal` flags, nesting depth exceeded on read, trailing bytes with `DeserializeExact` or on a whole-frame `NonId` read (a `NonId` frame has no type identity, so its length is the contract), or a `NonId` frame passed to object dispatch | Treat as protocol corruption — validate transport framing; for `NonId` use `Deserialize<T>`; for expected trailing padding use plain `Deserialize` |
 | `InvalidOperationException` | Nesting depth exceeded on **write**; duplicate registration of the same type (`RegisterType`/manual registration); serializing an **undeclared generic construction**; invalid attribute constructor arguments (e.g. `ClassId = 0`, id > 2^24-1); a manually registered type missing its contract members | Raise the depth cap on the writer; register the construction with `[GenericMessage]`; fix the attribute arguments |
 | `KeyNotFoundException` | Object dispatch (`Deserialize(byte[])`) on a header MessageId that is not registered (message from another protocol/version, type never registered, or **the protocol assembly's module initializer has not run yet**) | Call `MessageSerializer.RegisterAssembly(typeof(SomeProtocolMessage).Assembly)` once at startup in receive-only processes (it is idempotent), then ensure both sides register the type; check protocol version match |
-| `EndOfStreamException` | Buffer ends mid-message, or a collection length prefix exceeds the remaining buffer (truncated frame) | Fix transport framing / message-length prefixing |
+| `EndOfStreamException` | Buffer ends mid-message, or a collection length prefix exceeds the remaining buffer (truncated frame), or a varint is truncated | Fix transport framing / message-length prefixing |
 | `ArgumentException` / `ArgumentNullException` / `ArgumentOutOfRangeException` | Null message or buffer arguments, or an empty buffer (both the library entry points and the generated `T.Deserialize(byte[])`); invalid capacity/depth values passed to writers/readers | Fix the call arguments |
 | `TypeInitializationException` (at first serializer use) | Module-load auto-registration failed — most commonly a cross-assembly duplicate wire MessageId that compile-time analysis could not see | Reconcile ids across assemblies; the inner exception names the colliding type |
 

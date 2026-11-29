@@ -166,12 +166,14 @@ public partial class PlayerLeft : AutoEvent { public string? Reason { get; set; 
 | Primitives | `bool`, `byte`, `sbyte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `float`, `double`, `decimal`, `char` |
 | String | `string` (nullable allowed) |
 | Enums | Serialized as their underlying primitive |
-| Collections | 1-D arrays `T[]`, `List<T>`, `IList<T>` (element types follow these rules recursively); `byte[]` as raw data (length + contents) |
+| Collections | 1-D arrays `T[]`, `List<T>`, `IList<T>`, `Dictionary<TKey,TValue>`, `HashSet<T>` (element types follow these rules recursively); `byte[]` as raw data (length + contents) |
+| Nullable value types | `T?` for a supported value type — one tag byte plus the value (`Dictionary<int,string>?` and other containers can be null too) |
+| Integers | Fixed-width by default; mark a member `[VarInt]` for opt-in base-128 (signed values ZigZag — see below) |
 | Nested messages | Serializable objects as members (object graph) |
 | Polymorphic members | Abstract message-typed members — the concrete element is written **with its header**, so the receiver restores the exact derived type |
 | References | Cyclic and shared references round-trip via object-ID back-references (no infinite loops, identity preserved) |
 
-Unsupported member types (e.g. `Dictionary<,>`, nullable value types) are rejected with a **compile-time diagnostic** (`MSGPROT006`) — nothing is silently skipped.
+Unsupported member types (interface-typed containers such as `IDictionary<,>`/`ISet<>`, `SortedDictionary<,>`, tuples, plain classes without `[Message]`) are rejected with a **compile-time diagnostic** (`MSGPROT006`) — nothing is silently skipped. A dictionary or set whose key type cannot be ordered reports `MSGPROT022`, and `[VarInt]` on anything but `int`/`uint`/`long`/`ulong` reports `MSGPROT023`.
 
 Serialization order = wire order: members are written in declaration order, following the base class chain from the root down. This order is part of wire compatibility — do not reorder members of a shipped message type.
 
@@ -192,6 +194,25 @@ public partial class MemberControl
 ```
 
 Selection priority: `MessageIgnore` > `MessageInclude` > public accessibility. Static members and indexers are never serialized.
+
+### Dictionaries, nullable members and varints
+
+```csharp
+[Message(MessageKind.Standalone, 4200)]
+public partial class Snapshot
+{
+    [VarInt] public int Version { get; set; }          // 1 byte for small values, 4 before
+    public int Frame { get; set; }                     // untouched: still fixed-width 4 bytes
+    public Dictionary<string, int>? Scores { get; set; }  // entries sorted by key on the wire
+    public HashSet<int>? Flags { get; set; }
+    public int? RetryAfterMs { get; set; }             // 1 tag byte + optional value
+}
+```
+
+- **Container order is a contract, not an implementation detail.** Dictionary entries and set elements are written in ascending key/element order (`StringComparer.Ordinal` for strings, `Comparer<T>.Default` otherwise), so the same data produces the same bytes on every machine and runtime version. Two distinct keys that compare equal under that comparer make serialization throw rather than silently emit an arbitrary order.
+- **Wire**: dictionary/set = `int32` count (`-1` for null) plus entries; `T?` = one tag byte (`0` null, `1` value) plus the value. Duplicate keys in an incoming frame keep the **last** value; set duplicates collapse.
+- **Untrusted input**: collection counts are checked against `MessageBufferReader.DefaultMaxCollectionLength` (1,000,000) **before** allocating — raise it per reader with `new MessageBufferReader(buffer, maxNestingDepth, maxCollectionLength)`. (Arrays and `List<T>` keep their older remaining-bytes check so existing frames behave exactly as before.)
+- **`[VarInt]`** writes `int`/`uint`/`long`/`ulong` as base-128 (`-1` → one byte, `300` → two), signed values ZigZag-encoded. It is opt-in per member and the default stays fixed-width, so no existing frame or fingerprint changes; opting in does change the layout fingerprint, and the encoding is visible as `:varint` in `MessageCatalog.GetWireLayout`.
 
 ### Compile-time code generation
 
@@ -257,6 +278,7 @@ public readonly record struct MessageContract(
 IReadOnlyList<MessageContract> contracts = MessageCatalog.Snapshot(); // ascending MessageId
 bool known = MessageCatalog.Contains(0x20000068u);
 string? type = MessageCatalog.GetTypeName(0x20000068u);
+string? wire = MessageCatalog.GetWireLayout(0x20000068u); // "Value:int:fixed;Score:long:varint"
 IReadOnlyList<string> differences = MessageCatalog.Verify(expected); // never throws; empty = match. `expected` is the authority: duplicate ids there are error lines
 ```
 
@@ -405,7 +427,7 @@ Wire size (bytes):
 | Shared graph | **60** (sharing saves) | — (unsupported) | — (unsupported) |
 | Large | 410,902 | 414,899 | 489,117 |
 
-- MessagePack-CSharp's varint halves the wire for small-integer messages (39 vs 77) but loses on strings and large collections.
+- MessagePack-CSharp's varint halves the wire for small-integer messages (39 vs 77) but loses on strings and large collections. DS's default wire is fixed-width integer by design (predictable sizes for capacity planning); the opt-in `[VarInt]` member attribute (3.4.0) closes that gap where it matters — it is not part of this measurement, so the numbers above are the fixed-width baseline.
 - MemoryPack stores strings as UTF-16, costing bytes on non-ASCII text.
 - DS figures include the 4-byte message header; competitor figures are payload only — in production they still pay for length-prefix framing and a type ID on top.
 

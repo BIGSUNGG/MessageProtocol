@@ -159,5 +159,21 @@ namespace MessageProtocol.CodeGenerator
             category: Category,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor CollectionKeyNotOrdered = new(
+            id: "MSGPROT022",
+            title: "Dictionary/HashSet key type cannot be ordered deterministically",
+            messageFormat: "Member '{1}' is a Dictionary/HashSet of '{0}', which does not implement IComparable (directly, or through System.IComparable<T>), so the generator cannot impose the deterministic ordering the wire format requires. Use a primitive, string, enum or comparable struct as the key/element type, or remove the collection member.",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor VarIntTypeNotSupported = new(
+            id: "MSGPROT023",
+            title: "[VarInt] is only supported on int/uint/long/ulong members",
+            messageFormat: "Member '{1}' of type '{0}' is marked [VarInt], but varint encoding is defined only for int, uint, long and ulong. Remove the attribute or change the member type.",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
     }
 }

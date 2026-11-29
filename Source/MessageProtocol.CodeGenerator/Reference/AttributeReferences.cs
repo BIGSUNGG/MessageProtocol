@@ -10,6 +10,7 @@ namespace MessageProtocol.CodeGenerator.Reference
         public INamedTypeSymbol? MessageKindType { get; }
         public INamedTypeSymbol? MessageIgnoreAttributeType { get; }
         public INamedTypeSymbol? MessageIncludeAttributeType { get; }
+        public INamedTypeSymbol? VarIntAttributeType { get; }
         public INamedTypeSymbol? MessageSerializableInterfaceType { get; }
         public INamedTypeSymbol? HasIdMessageSerializableInterfaceType { get; }
         public INamedTypeSymbol? GenericMessageAttributeType { get; }
@@ -33,6 +34,7 @@ namespace MessageProtocol.CodeGenerator.Reference
             MessageKindType = compilation.GetTypeByMetadataName(MetadataNames.MessageKind);
             MessageIgnoreAttributeType = compilation.GetTypeByMetadataName(MetadataNames.MessageIgnoreAttribute);
             MessageIncludeAttributeType = compilation.GetTypeByMetadataName(MetadataNames.MessageIncludeAttribute);
+            VarIntAttributeType = compilation.GetTypeByMetadataName(MetadataNames.VarIntAttribute);
             MessageSerializableInterfaceType = compilation.GetTypeByMetadataName(MetadataNames.MessageSerializableInterface);
             HasIdMessageSerializableInterfaceType = compilation.GetTypeByMetadataName(MetadataNames.HasIdMessageSerializableInterface);
             GenericMessageAttributeType = compilation.GetTypeByMetadataName(MetadataNames.GenericMessageAttribute);

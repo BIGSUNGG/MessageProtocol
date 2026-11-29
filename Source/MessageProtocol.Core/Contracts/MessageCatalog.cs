@@ -14,6 +14,7 @@ namespace MessageProtocol
     public static class MessageCatalog
     {
         const string FingerprintFieldName = "LayoutFingerprint";
+        const string WireLayoutFieldName = "WireLayout";
 
         /// <summary>
         /// All id-bearing declared contracts, sorted by <see cref="MessageContract.MessageId"/> ascending. A message is a
@@ -49,6 +50,18 @@ namespace MessageProtocol
             return MessageSerializer.TryGetRegisteredType(messageId, out Type? type) && ReadLayoutFingerprint(type) is not null
                 ? type.FullName
                 : null;
+        }
+
+        /// <summary>
+        /// The integer encoding of a declared contract's root payload members, or null when the id is not a declared
+        /// contract. Members are listed in wire order as <c>Name:Type</c>, and every <c>int</c>/<c>uint</c>/<c>long</c>/<c>ulong</c>
+        /// member is suffixed <c>:varint</c> or <c>:fixed</c>, so a peer can see the encoding choice without the source
+        /// (e.g. <c>Id:int:varint;Count:int:fixed;Name:string</c>). Nested payloads are not expanded — the root's
+        /// <c>LayoutFingerprint</c> already covers them (ADR-0011).
+        /// </summary>
+        public static string? GetWireLayout(uint messageId)
+        {
+            return MessageSerializer.TryGetRegisteredType(messageId, out Type? type) ? ReadWireLayout(type) : null;
         }
 
         /// <summary>
@@ -150,6 +163,12 @@ namespace MessageProtocol
         static string? ReadLayoutFingerprint(Type type)
         {
             FieldInfo? field = type.GetField(FingerprintFieldName, BindingFlags.Public | BindingFlags.Static);
+            return field?.GetValue(null) as string;
+        }
+
+        static string? ReadWireLayout(Type type)
+        {
+            FieldInfo? field = type.GetField(WireLayoutFieldName, BindingFlags.Public | BindingFlags.Static);
             return field?.GetValue(null) as string;
         }
 

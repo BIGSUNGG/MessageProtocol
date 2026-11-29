@@ -44,8 +44,47 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 |------|------|------|
 | `MessageIgnoreAttribute` | field/property | 직렬화 제외 |
 | `MessageIncludeAttribute` | field/property | 직렬화 포함 (비공개 멤버 포함 시 사용) |
+| `VarIntAttribute` | field/property (`int`·`uint`·`long`·`ulong` 만) | 옵트인 가변 길이 인코딩 — 미부여 멤버·미부여 메시지는 바이트 단위로 종전과 동일. 지원 밖 타입에 붙이면 `MSGPROT023` |
 
 우선순위: `MessageIgnore` > `MessageInclude` > public 접근성.
+
+## 정수·컬렉션 인코딩 (3.4.0)
+
+와이어 형식은 기존 바이트를 그대로 두고 옵트인으로만 넓혔다 — [ADR-0011](../05-Decisions/ADR-0011-varint-integer-encoding.md)(varint)·[ADR-0012](../05-Decisions/ADR-0012-collection-member-types.md)(collection/nullable).
+
+### 멤버 타입
+
+| 멤버 | 와이어 |
+| ---- | ----- |
+| `Dictionary<TKey,TValue>?` | `int32 count`(`-1`=null) + **키 오름차순** (key,value) 쌍 |
+| `HashSet<T>?` | `int32 count`(`-1`=null) + **오름차순** 요소 |
+| `T?` (값 타입) | `byte tag`(0=null, 1=와이어 있음) + 값 |
+| `[VarInt] int`/`uint`/`long`/`ulong` | base-128 가변 길이 (부호 있는 값은 ZigZag 선기록) |
+
+- **순서는 계약이다** — 사입 순서에 의존하지 않으므로 같은 데이터는 같은 바이트가 된다. 비교자는 `string` → `StringComparer.Ordinal`, 그 밖 → `Comparer<T>.Default`. 두 키가 비교자 기준 동률이면 **쓰기 시 `InvalidOperationException`** (조용한 비결정성 차단).
+- **키는 정렬 가능해야 한다** — `IComparable<T>`·정렬 가능 프리미티브·enum 이 아니면 `MSGPROT022`. 구체 `Dictionary<,>`·`HashSet<>` 만 지원하고 `IDictionary<,>`·`ISet<>`·`SortedDictionary<,>` 은 종전대로 `MSGPROT006`.
+- **읽기 중복** — 중복 키는 마지막 값 승리(`dict[key]=value`), set 중복 요소는 `Add` 로 합침.
+
+### `MessageBufferWriter` 추가 메서드
+
+| API | 설명 |
+| ---- | ------ |
+| `WriteVarInt(int)` | ZigZag 후 base-128. 1~5바이트 |
+| `WriteVarUInt(uint)` | 부호 없는 그대로 base-128. 1~5바이트 |
+| `WriteVarLong(long)` | ZigZag 후 base-128. 1~10바이트 |
+| `WriteVarULong(ulong)` | 부호 없는 그대로 base-128. 1~10바이트 |
+
+### `MessageBufferReader` 추가 메서드
+
+| API | 설명 |
+| ---- | ------ |
+| `ReadVarInt()` / `ReadVarUInt()` | 4번째 바이트에 값 폭을 넘는 비트(> `0x0F`) 또는 5번째에도 계속 비트 → `InvalidDataException` |
+| `ReadVarLong()` / `ReadVarULong()` | 10번째 바이트에 값 폭을 넘는 비트(> `0x01`) 또는 11번째 → `InvalidDataException` |
+| `ReadCollectionLength()` | `int32` 접두사를 읽어 `-1`(null)·유효 개수를 돌려준다. 음수(≠-1) 또는 `MaxCollectionLength` 초과 → `InvalidDataException` |
+| `MessageBufferReader(span, maxNestingDepth, maxCollectionLength)` | 개수 상한을 리더 단위로 조정 (`0` 이하 → `ArgumentOutOfRangeException`) |
+| `DefaultMaxCollectionLength` / `MaxCollectionLength` | 기본 상한 `1_000_000` 과 인스턴스 상한 |
+
+개수 상한은 **할당 전에** 검사한다(위조 접두사로 거대 할당 유도 차단). 기존 `T[]`·`List<T>` 경로는 종전 남은-버퍼 대조만 유지하며 이 상한을 소급하지 않는다(기존 프레임 동작 불변).
 
 ## 계약 인터페이스
 
@@ -70,9 +109,10 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 | `MessageCatalog.Snapshot()` | `IReadOnlyList<MessageContract>` | 선언된 계약 전체, `MessageId` 오름차순 고정 |
 | `MessageCatalog.Contains(uint messageId)` | `bool` | 이 MessageId 가 선언된 계약인가(제네릭 메시지는 정의 id 로 참) |
 | `MessageCatalog.GetTypeName(uint messageId)` | `string?` | 등록된 CLR 전체 이름, 없으면 `null` |
+| `MessageCatalog.GetWireLayout(uint messageId)` | `string?` | 생성 `WireLayout` 상수(멤버별 정수 인코딩: `Name:Type:varint\|fixed;…`)를 리플렉션으로 읽어 돌려준다. 미등록·미생성 타입이면 `null` |
 | `MessageCatalog.Verify(IEnumerable<MessageContract> expected)` | `IReadOnlyList<string>` | 기대 스냅샷과의 차이 목록. **예외 없음** — 빈 목록이 일치. `expected` 는 선언 계약의 권위다: 여기 없는 등록은 차이로 보고하고, 같은 MessageId 를 두 번 넣는 것 자체가 오류 줄이다 |
 
-계약의 정의와 지문 규격은 [ADR-0010](../05-Decisions/ADR-0010-Layout-Fingerprint.md) 이다.
+계약의 정의와 지문 규격은 [ADR-0010](../05-Decisions/ADR-0010-Layout-Fingerprint.md) 이다. 지문 외에 사람이 읽는 인코딩 표면이 하나 더 있다 — 모든 생성 타입이 `public const string WireLayout = "Small:int:varint;Fixed:int:fixed";` 를 방출하고 `MessageCatalog.GetWireLayout` 이 그것을 읽는다(루트 페이로드 멤버만, 와이어 순서). 지문이 "바뀌었는가" 를 해시로 답한다면 `WireLayout` 은 "정수 멤버가 어떻게 인코딩되는가" 를 말로 답한다([ADR-0011](../05-Decisions/ADR-0011-varint-integer-encoding.md)).
 
 - **선언된 계약만 담는다**: 생성기가 만든 `[Message]` 타입(=`LayoutFingerprint` 상수를 가진 타입)이 계약이다. `MessageSerializer.RegisterType` 으로 런타임 등록된 손수 구현 타입은 카탈로그에 나타나지 않는다. NonId 타입은 와이어에 MessageId 가 없으므로 제외한다. 구성 등록이 있는 제네릭 메시지는 open 정의가 한 행으로 들어간다 — 닫힌 구성은 같은 MessageId 를 공유하고 ClassId 가 와이어에만 있으므로 행을 더하지 않는다(`MessageContract.ClassId` = 0). 서로 다른 두 제네릭 선언이 같은 MessageId 를 쓰면 한 행만 남으므로 그 조합은 계약을 MessageId 로 식별하지 못한다 — 생성기는 이를 진단하지 않는다.
 - **레이아웃 지문**: 생성기가 `public const string LayoutFingerprint = "<16 hex>";` 를 방출한다. 멤버 순서·타입·필드 삭제/추가는 지문을 바꾸고, 주석·메서드·프로퍼티 **이름**만 바뀌는 리팩터링(와이어 동일)은 바꾸지 않는다. **제네릭 선언은 등록되는 구성의 `(ClassId, 구성 타입)` 쌍도 정규 문자열에 넣는다**(`|constructions:1:Ns.Envelope<int>,2:Ns.Envelope<string>`, 선언부·**같은 컴파일 단위의** 별도 캐리어에 붙은 속성 전체) — ClassId 는 페이로드 바이트가 아니지만 `(MessageId, ClassId)` 라우팅 키의 절반이라 재번호뿐 아니라 **두 구성의 ClassId 맞교환(재배선)** 도 지문을 바꾼다. **다른 어셈블리에 붙은 캐리어는 그 어셈블리의 컴파일에서만 보이므로 선언 어셈블리의 지문에 들어가지 않는다** — 크로스 어셈블리 재번호는 지문 게이트가 잡지 못하고 런타임 `GetGenericClassId` 맵 대조가 필요하다. 정확한 정규 문자열은 ADR-0010 참조.
@@ -157,7 +197,7 @@ hex 2A 00 00 00
 
 예외 계약: 등록(`RegisterHasIdMessage`·`RegisterGenericConstruction` 등)은 **캐시를 채우기 전에** 거부 조건(타입 중복·generic 플래그 오용·와이어 id 중복·HasId id 의 NonId 플래그)을 검증한다 — 거부되면 `InvalidOperationException` 이고 캐시는 오염되지 않는다(KI-11). 미등록·계약 미구현 타입의 `Serialize<T>`·`Deserialize<T>` 는 필요한 멤버를 안내하는 `InvalidOperationException` 을 던진다 — CLR 이 타입별로 영구 캐싱하는 `TypeInitializationException` 이 아니며, 등록 전에 캐시를 먼저 건드렸더라도 이후 델리게이트 등록(`RegisterHasIdMessage<T>(…)`, `RegisterNonIdMessage<T>(…)`)으로 복구된다. 리플렉션 등록 경로(`RegisterHasIdMessage<T>()`·`RegisterNonIdMessage<T>()`·`RegisterGenericConstruction<T>`)는 직렬화 델리게이트 부재를 나중 NRE 가 아니라 **등록 시점**에 같은 예외로 알린다. 백레퍼런스 판독은 컨텍스트가 복원한 인스턴스가 멤버 정적 타입과 호환되는지 검사해, 베이스 타입 멤버로 먼저 기록된 인스턴스를 파생 타입 멤버가 읽는 조합에서 블라인드 `InvalidCastException` 대신 원인과 해법을 안내하는 `InvalidDataException` 을 던진다(KI-34).
 
-진단 계약(생성기, 하위 호환 추가): `MSGPROT019` — 메시지 타입 또는 컨테이닝 타입이 `private`·`protected` 라 모듈 수준 `[ModuleInitializer]` 를 방출할 수 없음(그대로 두면 사용자가 고칠 수 없는 CS8814). `internal`·`public`·`protected internal` 은 허용. `MSGPROT021` — 컬렉션 멤버의 원소 타입이 와이어 바이트를 하나도 갖지 않음(멤버 없는 `struct`): 하한이 0 이라 길이 가드가 성립하지 않고 그 타입의 프레임이 전부 절단으로 거부되므로 생성 시 차단한다(감사 MP-ARCH-001). `MSGPROT020` — 사용자 멤버 이름이 생성 멤버(`MessageId`·`Initialize`·`Serialize`·`Deserialize`·4개 헬퍼 접두 `__WritePayload_`·`__PopulatePayload_`·`__ReadPayload_`·`__CreateInstance_`)와 시그니처까지 충돌. 일반 `__` 이름(`__version` 등)은 예약이 아니다. `ref struct` 메시지는 기존 `MSGPROT010` 사유에 추가됐다. 키워드 식별자 멤버(`@event`)는 생성 코드에서 verbatim `@` 로 방출된다.
+진단 계약(생성기, 하위 호환 추가): `MSGPROT019` — 메시지 타입 또는 컨테이닝 타입이 `private`·`protected` 라 모듈 수준 `[ModuleInitializer]` 를 방출할 수 없음(그대로 두면 사용자가 고칠 수 없는 CS8814). `internal`·`public`·`protected internal` 은 허용. `MSGPROT021` — 컬렉션 멤버의 원소 타입이 와이어 바이트를 하나도 갖지 않음(멤버 없는 `struct`): 하한이 0 이라 길이 가드가 성립하지 않고 그 타입의 프레임이 전부 절단으로 거부되므로 생성 시 차단한다(감사 MP-ARCH-001). `MSGPROT020` — 사용자 멤버 이름이 생성 멤버(`MessageId`·`Initialize`·`Serialize`·`Deserialize`·4개 헬퍼 접두 `__WritePayload_`·`__PopulatePayload_`·`__ReadPayload_`·`__CreateInstance_`)와 시그니처까지 충돌. 일반 `__` 이름(`__version` 등)은 예약이 아니다. `ref struct` 메시지는 기존 `MSGPROT010` 사유에 추가됐다. 키워드 식별자 멤버(`@event`)는 생성 코드에서 verbatim `@` 로 방출된다. **3.4.0 추가**: `MSGPROT022` — `Dictionary`/`HashSet` 키(요소) 타입이 정렬 가능하지 않아 와이어 순서를 결정적으로 정할 수 없음([ADR-0012](../05-Decisions/ADR-0012-collection-member-types.md)); `MSGPROT023` — `[VarInt]` 가 `int`/`uint`/`long`/`ulong` 밖 멤버에 붙음([ADR-0011](../05-Decisions/ADR-0011-varint-integer-encoding.md)). 둘 다 Error 이며 생성은 발행되지 않는다.
 
 ## 죽은 API 감사 (2026-09-08)
 

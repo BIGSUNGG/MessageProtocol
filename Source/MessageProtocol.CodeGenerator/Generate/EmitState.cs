@@ -55,6 +55,16 @@ namespace MessageProtocol.CodeGenerator.Generate
             Report(location, typeName, memberOrTypeName, UnsupportedMemberKind.ZeroWireElement);
         }
 
+        public void ReportKeyNotOrdered(Location location, string typeName, string memberOrTypeName)
+        {
+            Report(location, typeName, memberOrTypeName, UnsupportedMemberKind.KeyNotOrdered);
+        }
+
+        public void ReportVarIntNotSupported(Location location, string typeName, string memberOrTypeName)
+        {
+            Report(location, typeName, memberOrTypeName, UnsupportedMemberKind.VarIntNotSupported);
+        }
+
         void Report(Location location, string typeName, string memberOrTypeName, UnsupportedMemberKind kind)
         {
             // The dedup key includes the reason (kind) and location — it merges only double reports of the same member
@@ -71,12 +81,14 @@ namespace MessageProtocol.CodeGenerator.Generate
         }
     }
 
-    /// <summary>Why a member is unsupported: the type itself is unsupported, it is not assignable (no setter), or a collection element carries no wire bytes.</summary>
+    /// <summary>Why a member is unsupported: the type itself, assignability (no setter), a zero-wire collection element, an unorderable collection key, or [VarInt] on the wrong type.</summary>
     internal enum UnsupportedMemberKind
     {
         UnsupportedType,
         NotAssignable,
         ZeroWireElement,
+        KeyNotOrdered,
+        VarIntNotSupported,
     }
 
     internal readonly struct UnsupportedMemberInfo
