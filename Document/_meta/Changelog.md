@@ -2,6 +2,14 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-29 (6) (라운드 3 · 리뷰 NOTE 해소)
+
+- **카탈로그 제약 문서화(NOTE-1)** — 서로 다른 두 제네릭 선언이 같은 MessageId 를 쓰는 조합은 생성기가 진단하지 않고, 카탈로그는 MessageId 를 키로 쓰므로 한 행만 남는다(먼저 등록한 정의가 승자, 모듈 초기화 실행 순서 의존). 그 정의의 프레임도 `MessageFrame.FormatDump` 가 행이 가리키는 정의 이름으로 인쇄한다. 이번 라운드는 **비파괴 원칙**에 따라 동작을 바꾸지 않았다 — 생성기 가드(`MSGPROT014` 승격)는 지금 컴파일되는 조합(같은 MessageId·다른 ClassId)을 빌드 실패로 만드는 파괴적 변경이므로 별도 ADR 결정 사항으로 기록만 했다. `Feature-Spec` F11 새 행·`Public-API`·`ADR-0010` §6·`README`·`skills/messageprotocol/SKILL.md` 에 명시.
+- **"구성 등록이 있는" 한정어(NOTE-3)** — 카탈로그 전 문서에서 "제네릭 메시지는 open 정의 1행" 을 "**구성 등록이 있는** 제네릭 메시지는 open 정의 1행" 으로 정확화했다(구성 선언이 없는 `UnregisteredGeneric<T>` 는 행이 없다). 근거는 `MessageCatalog` 코드 주석의 "the construction registration publishes it".
+- **죽은 internal 메서드 삭제(NOTE-2)** — `MessageSerializer.TryGetRegisteredGenericType` 은 호출자 0(2026-11-29 (4) 의 덤프 폴백이 `TryGetRegisteredType` 으로 대체)이라 삭제했다. 같은 파일의 `IsMessageIdRegistered` 도 호출자 0이지만 2026-11-29 (1) 이전부터 있던 기존 사항이라 이번 범위에서 손대지 않았다.
+- **정의 행 롤백 제거(NOTE-4)** — `RegisterGenericConstruction<T>` 의 실패 경로가 `_registeredMessageIds.TryRemove(messageId, out _)` 로 정의 행을 지우던 것을 제거했다. 그 행은 호출 단위가 아니라 선언 단위 상태라(같은 선언의 다른 구성이 이미 발행했을 수 있다) 실패한 등록이 지우면 다른 구성이 의존하는 행이 사라진다. 변경은 (5) 항목의 "실패 시 롤백" 서술을 대체한다 — 순수 경합 창이라 결정적 테스트는 불가하고 코드 경로로만 확인했다.
+- **게이트** — 빌드 경고 0·오류 0, 테스트 432(net8.0·net9.0 각각, 실패 0·건너뜀 0) 유지. 코드 변경 2파일 + 문서 6파일.
+
 ## 2026-11-29 (5) (라운드 3 · MP-ARCH-006·007 수정)
 
 - **`RegisterPopulate` 가 델리게이트 등록에 지워지던 문제(MP-ARCH-006)** — `MessageSerializer` 의 Prefill 회복 블록이 `SerializerCache<T>.Populate = populate;` 로 써서, populate 를 **먼저** 등록한 손수 구현 타입이 `RegisterHasIdMessage`/`RegisterNonIdMessage` 를 나중에 거치면 populate 가 `null` 로 덮였다(반대 순서만 동작). `populate ?? SerializerCache<T>.Populate` 로 고쳐 두 등록 API 가 순서 무관해졌다. `DeserializeIntoTests` 에 양방향 순서 테스트 2건(`RegisterPopulate_Before_Delegate_Registration_Keeps_The_Registered_Populate`·`Delegate_Registration_Before_RegisterPopulate_Keeps_The_Registered_Populate`) 추가 — 되돌리면 전자만 실패한다.

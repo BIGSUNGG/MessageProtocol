@@ -60,7 +60,9 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 
 ## 메시지 계약 카탈로그
 
-등록된 메시지의 ID·타입·레이아웃을 런타임에 조회하는 표면. 별도 등록부는 없다 — 모든 답이 `MessageSerializer` 의 등록 테이블에서 나온다. 카탈로그는 **선언된 계약**(= 지문 상수를 가진 생성 타입, ADR-0010 §6)만 담으므로 그 범위에서는 디스패치와 어긋날 수 없고, 손수 `RegisterType` 타입은 디스패치되지만 카탈로그·드리프트 검사 대상이 아니다. 제네릭 메시지는 **open 정의 하나**가 그 계약 행이고(ClassId 0), 닫힌 구성은 같은 MessageId 를 공유하므로 별도 행을 만들지 않는다.
+등록된 메시지의 ID·타입·레이아웃을 런타임에 조회하는 표면. 별도 등록부는 없다 — 모든 답이 `MessageSerializer` 의 등록 테이블에서 나온다. 카탈로그는 **선언된 계약**(= 지문 상수를 가진 생성 타입, ADR-0010 §6)만 담으므로 그 범위에서는 디스패치와 어긋날 수 없고, 손수 `RegisterType` 타입은 디스패치되지만 카탈로그·드리프트 검사 대상이 아니다. **구성 등록이 있는** 제네릭 메시지는 **open 정의 하나**가 그 계약 행이고(ClassId 0), 닫힌 구성은 같은 MessageId 를 공유하므로 별도 행을 만들지 않는다(구성 선언이 없는 제네릭 선언은 행 없음).
+
+행 키가 MessageId 하나이므로 **서로 다른 두 제네릭 선언이 같은 MessageId 를 쓰면 한 행만 남는다** — 먼저 등록한 정의가 행을 차지하고 그 선택은 모듈 초기화 실행 순서에 의존한다. 행이 아닌 정의는 카탈로그·드리프트 게이트 밖이며, `MessageFrame.FormatDump` 는 그 정의의 프레임도 행이 가리키는 정의의 이름으로 인쇄한다. 생성기는 이 중복을 진단하지 않는다 — 가드로 승격하면 지금 컴파일되는 조합(같은 MessageId·다른 ClassId)이 빌드 실패가 되므로 파괴적 변경이고 별도 ADR 결정이 필요하다.
 
 | API | 반환 | 설명 |
 | ----- | ------ | ------ |
@@ -72,7 +74,7 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 
 계약의 정의와 지문 규격은 [ADR-0010](../05-Decisions/ADR-0010-Layout-Fingerprint.md) 이다.
 
-- **선언된 계약만 담는다**: 생성기가 만든 `[Message]` 타입(=`LayoutFingerprint` 상수를 가진 타입)이 계약이다. `MessageSerializer.RegisterType` 으로 런타임 등록된 손수 구현 타입은 카탈로그에 나타나지 않는다. NonId 타입은 와이어에 MessageId 가 없으므로 제외한다. 제네릭 메시지는 open 정의가 한 행으로 들어간다 — 닫힌 구성은 같은 MessageId 를 공유하고 ClassId 가 와이어에만 있으므로 행을 더하지 않는다(`MessageContract.ClassId` = 0).
+- **선언된 계약만 담는다**: 생성기가 만든 `[Message]` 타입(=`LayoutFingerprint` 상수를 가진 타입)이 계약이다. `MessageSerializer.RegisterType` 으로 런타임 등록된 손수 구현 타입은 카탈로그에 나타나지 않는다. NonId 타입은 와이어에 MessageId 가 없으므로 제외한다. 구성 등록이 있는 제네릭 메시지는 open 정의가 한 행으로 들어간다 — 닫힌 구성은 같은 MessageId 를 공유하고 ClassId 가 와이어에만 있으므로 행을 더하지 않는다(`MessageContract.ClassId` = 0). 서로 다른 두 제네릭 선언이 같은 MessageId 를 쓰면 한 행만 남으므로 그 조합은 계약을 MessageId 로 식별하지 못한다 — 생성기는 이를 진단하지 않는다.
 - **레이아웃 지문**: 생성기가 `public const string LayoutFingerprint = "<16 hex>";` 를 방출한다. 멤버 순서·타입·필드 삭제/추가는 지문을 바꾸고, 주석·메서드·프로퍼티 **이름**만 바뀌는 리팩터링(와이어 동일)은 바꾸지 않는다. 정확한 정규 문자열은 ADR-0010 참조.
 - **`Verify` 메시지 형식** — MessageId 와 필드 이름이 항상 들어 있다.
   `MessageId 0x20000068 LayoutFingerprint expected '780219066828d2a4' but was 'ab0a98f1165b5669'.` /

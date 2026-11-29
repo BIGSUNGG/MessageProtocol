@@ -204,7 +204,8 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | 드리프트 게이트 | `Test/MessageProtocol.Tests/Contracts/message-catalog.json` 골든과 `Snapshot()` 직렬화가 정확히 일치해야 통과, 불일치 메시지는 MessageId·필드를 명시 |
 | 스냅샷 갱신 | `scripts/update-contract-snapshot --update` (콘솔 프로젝트 `Test/MessageProtocol.ContractSnapshot`, `--assembly` 로 계약 어셈블리 로드). 테스트 어셈블리 출처: `Test/MessageProtocol.Tests` (NetStandardFixtures 포함) |
 | `Verify(expected)` | 차이 목록 반환, **예외 없음**. `expected` 는 선언 계약의 권위다 — 여기 없는 등록은 차이, 같은 MessageId 가 두 번 있으면 그 자체가 오류 줄(조용한 last-wins 금지). 런타임 핸드셰이크는 범위 밖 |
-| 카탈로그 범위 | 선언된 계약(= 지문 상수 보유 = 생성 `[Message]` 타입)만. 런타임 `RegisterType` 손수 타입·NonId 제외. 제네릭 메시지는 open 정의 1행(ClassId 0)으로 포함되고, 닫힌 구성은 같은 MessageId 를 공유해 별도 행이 없다 — 구성 레이아웃 드리프트도 정의 지문으로 게이트된다 |
+| 카탈로그 범위 | 선언된 계약(= 지문 상수 보유 = 생성 `[Message]` 타입)만. 런타임 `RegisterType` 손수 타입·NonId 제외. 제네릭 메시지는 **구성 등록이 있는** open 정의 1행(ClassId 0)으로 포함되고, 닫힌 구성은 같은 MessageId 를 공유해 별도 행이 없다 — 구성 레이아웃 드리프트도 정의 지문으로 게이트된다. 구성 선언이 없는 제네릭 선언은 행이 없다 |
+| 중복 MessageId 제네릭 선언 | 행 키가 MessageId 하나이므로 **서로 다른 두 제네릭 선언이 같은 MessageId 를 쓰면 한 행만 남는다** — 먼저 등록한 정의가 행을 차지하고 그 선택은 모듈 초기화 실행 순서에 의존한다(ADR-0010 §6 이 피하려던 순서 의존이 이 조합에서만 되살아난다). 행이 아닌 정의는 카탈로그·드리프트 게이트 밖이고, `MessageFrame.FormatDump` 는 그 정의의 프레임도 행이 가리키는 정의의 이름으로 인쇄한다. 생성기는 이 중복을 진단하지 않는다 — 가드로 승격하면 지금 컴파일되는 조합(같은 MessageId·다른 ClassId)이 빌드 실패가 되므로 **파괴적 변경**이고 별도 ADR 결정이 필요하다 |
 
 지문이 강제하는 것: 멤버 순서/타입 변경·필드 삭제/추가 → 지문 변화(골든 테스트 실패). 와이어 동일 리팩터링(주석·메서드 추가·멤버 이름 변경·필드↔프로퍼티) → 지문 불변. 이 동작 차이는 테스트가 고정한다.
 
