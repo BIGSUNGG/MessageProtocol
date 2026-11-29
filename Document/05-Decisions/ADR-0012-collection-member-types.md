@@ -82,7 +82,7 @@ Accepted (2026-11-29) — 구현 MP-F08, 버전 3.4.0 (minor)
 
 ## Consequences
 
-- Dictionary/set 직렬화는 정렬 때문에 `O(n log n)` 이고, 엔트리 배열 하나를 할당한다(`Dictionary<TKey,TValue>.CopyTo` 는 netstandard2.1 공개 API 가 아니어서 `foreach` 로 채운다). 프레임 단위 메시지에서 n 은 작고, 대신 바이트 결정성이 확보된다.
+- Dictionary/set 직렬화는 정렬 때문에 `O(n log n)` 이고, 쓰기마다 `KeyValuePair<TKey,TValue>[]` 하나와 `Array.Sort` 에 넘기는 비교 람다의 클로저·`Comparison<T>` 델리게이트를 할당한다(`Dictionary<TKey,TValue>.CopyTo` 는 netstandard2.1 공개 API 가 아니어서 `foreach` 로 채운다). 집합 쓰기는 `HashSet<T>.CopyTo` + `Array.Sort(T[], IComparer<T>)` 라 배열만 할당한다. 프레임 단위 메시지에서 n 은 작고, 대신 바이트 결정성이 확보된다.
 - 읽기 쪽은 개수 상한 덕분에 위조 접두사로 거대 할당을 유도할 수 없다. 반대로 **정당하게 100만 개를 넘는** dictionary/set 은 리더 상한을 올려야 한다(예외 메시지가 생성자 사용법을 안내한다).
 - 비교자 규칙(`string` → Ordinal)은 공개 계약이다 — 바꾸면 기존 dictionary/set 프레임의 바이트 순서가 바뀌므로 지문·바이트 비교가 깨진다.
 - `MSGPROT022`·`MSGPROT021`·`MSGPROT006` 세 진단이 이 표면의 경계를 정의한다: 정렬 불가 키 / 0바이트 엔트리 / 미지원 컨테이너.

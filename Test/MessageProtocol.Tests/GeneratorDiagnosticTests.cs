@@ -1,4 +1,4 @@
-extern alias generator;
+﻿extern alias generator;
 
 using generator::MessageProtocol.CodeGenerator;
 using generator::MessageProtocol.CodeGenerator.Generate;
@@ -2504,6 +2504,37 @@ public class GeneratorDiagnosticTests
 
         Assert.Contains(diagnostics, d => d.Id == "MSGPROT021");
         Assert.DoesNotContain("partial class ZeroWireCollectionMessage", generated);
+        Assert.Empty(compileErrors);
+    }
+
+    [Fact]
+    public void MSGPROT021_zero_wire_dictionary_entries_and_set_elements_are_rejected()
+    {
+        // The dictionary/set path had no MSGPROT021 coverage (NOTE N6). The dictionary guard is on the *entry* minimum
+        // (key + value), so both zero-wire rejects while a zero-wire value alone stays legal — a zero-wire set element
+        // rejects too. Keys are orderable so MSGPROT022 does not fire first; one unsupported member aborts its type.
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + """
+            public struct EmptyKey : System.IComparable<EmptyKey> { public int CompareTo(EmptyKey other) => 0; }
+            public struct EmptyValue { }
+            public struct EmptySetElement : System.IComparable<EmptySetElement> { public int CompareTo(EmptySetElement other) => 0; }
+
+            [Message(MessageKind.Standalone, 613)]
+            public partial class EmptyKeyValuePairMessage { public System.Collections.Generic.Dictionary<EmptyKey, EmptyValue>? Values { get; set; } }
+
+            [Message(MessageKind.Standalone, 614)]
+            public partial class EmptySetMessage { public System.Collections.Generic.HashSet<EmptySetElement>? Values { get; set; } }
+
+            [Message(MessageKind.Standalone, 615)]
+            public partial class EmptyValuedMessage { public System.Collections.Generic.Dictionary<int, EmptyValue>? Values { get; set; } }
+            """ + Footer);
+
+        var reported = diagnostics.Where(d => d.Id == "MSGPROT021").ToArray();
+        Assert.Equal(2, reported.Length);
+        Assert.Contains(reported, d => d.GetMessage().Contains("EmptyKey key and") && d.GetMessage().Contains("EmptyValue value"));
+        Assert.Contains(reported, d => d.GetMessage().Contains("EmptySetElement"));
+        Assert.DoesNotContain("partial class EmptyKeyValuePairMessage", generated);
+        Assert.DoesNotContain("partial class EmptySetMessage", generated);
+        Assert.Contains("partial class EmptyValuedMessage", generated);
         Assert.Empty(compileErrors);
     }
 }

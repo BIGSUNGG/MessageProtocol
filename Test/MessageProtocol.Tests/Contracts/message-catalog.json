@@ -288,6 +288,22 @@
     "layoutFingerprint": "210d83421d9c0160"
   },
   {
+    "messageId": 536871092,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.SetOnlyMessage",
+    "layoutFingerprint": "d1fd893682d89c2f"
+  },
+  {
+    "messageId": 536871093,
+    "classId": 0,
+    "kind": "Standalone",
+    "category": "Category0",
+    "typeName": "MessageProtocol.Tests.Fixtures.NullableKeyMessage",
+    "layoutFingerprint": "2d550799bee7b6a1"
+  },
+  {
     "messageId": 536871812,
     "classId": 0,
     "kind": "Standalone",
