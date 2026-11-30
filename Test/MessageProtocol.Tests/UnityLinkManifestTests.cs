@@ -19,12 +19,17 @@ public class UnityLinkManifestTests
     {
         var xml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "link.xml"));
 
-        Assert.Empty(UnityLinkManifest.ValidateSchema(xml));
+        Assert.Empty(UnityLinkManifest.ValidateRuntimeManifest(xml));
 
         var runtime = Assert.Single(
             XDocument.Parse(xml).Root!.Elements("assembly"),
             assembly => (string?)assembly.Attribute("fullname") == UnityLinkManifest.CoreAssemblyName);
         Assert.Equal("all", (string?)runtime.Attribute("preserve"));
+
+        // A Core rename must fail here, not pass because the constant was renamed alongside the manifest.
+        Assert.Equal(
+            UnityLinkManifest.CoreAssemblyName,
+            typeof(MessageProtocol.Serialize.MessageSerializer).Assembly.GetName().Name);
     }
 
     [Fact]
@@ -39,6 +44,7 @@ public class UnityLinkManifestTests
         Assert.Contains(UnityLinkManifest.CoreAssemblyName, xml);
 
         var coverage = UnityLinkManifest.CheckCoverage(new[] { ConsumerAssembly }, xml);
+        Assert.True(coverage.RuntimeRooted);
         Assert.True(coverage.IsCovered, string.Join(Environment.NewLine, coverage.Missing));
         Assert.Equal(declared.Count, coverage.Total);
 
@@ -73,10 +79,14 @@ public class UnityLinkManifestTests
     [Fact]
     public void bare_assembly_entry_roots_everything_in_it()
     {
-        // Unity 규약: 자식 없는 <assembly fullname="X"/> 는 어셈블리 전체 보존.
-        var xml = "<linker><assembly fullname=\"MessageProtocol.Tests\" /></linker>";
+        // Unity 규약: 자식 없는 <assembly fullname="X"/> 는 어셈블리 전체 보존. Core 루트는 별도로 필요하다.
+        var xml =
+            $"<linker><assembly fullname=\"{UnityLinkManifest.CoreAssemblyName}\" preserve=\"all\" />" +
+            "<assembly fullname=\"MessageProtocol.Tests\" /></linker>";
 
-        Assert.True(UnityLinkManifest.CheckCoverage(new[] { ConsumerAssembly }, xml).IsCovered);
+        var coverage = UnityLinkManifest.CheckCoverage(new[] { ConsumerAssembly }, xml);
+        Assert.True(coverage.RuntimeRooted);
+        Assert.True(coverage.IsCovered);
     }
 
     [Fact]

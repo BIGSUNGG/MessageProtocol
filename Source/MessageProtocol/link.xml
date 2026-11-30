@@ -3,7 +3,8 @@
      MessageProtocol.Core is rooted whole because MessageSerializer keeps a reflection fallback
      (RegisterType, generic registration, delegate creation) that the linker cannot see through.
      Message types declared by YOUR assembly are not listed here: generate that half with
-     MessageProtocol.UnityLink and ship both files. See Document/Guides/Unity-Integration.md. -->
+     MessageProtocol.UnityLink into a file named link.xml under Assets/ and keep both files.
+     See Document/Guides/Unity-Integration.md. -->
 <linker>
   <assembly fullname="MessageProtocol.Core" preserve="all" />
 </linker>

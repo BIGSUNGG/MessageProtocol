@@ -1,7 +1,9 @@
 #!/usr/bin/env sh
 # MP-F04 — Unity 배포 산출물 정적 검증.
-# 1) 패키지에 실리는 link.xml 이 링커 스키마를 지키는지
+# 1) 패키지에 실리는 link.xml 이 링커 스키마와 Core 전체 보존을 지키는지
 # 2) 소비자 어셈블리의 메시지 타입이 전부 링커에 뿌리내려 있는지 (하나라도 빠지면 IL2CPP 스트리핑에서 잘린다)
+# 3) 검증기가 알려진 변조 5종을 실제로 거부하는지
+# 4) dotnet pack 산출물 양쪽에 unity~/link.xml 이 들어 있는지
 # Unity 배치모드/IL2CPP 실행은 이 저장소 범위 밖이다 — 한계는 Document/Guides/Unity-Integration.md 참조.
 set -eu
 
@@ -11,13 +13,29 @@ cd "$repo_root"
 tool=Test/MessageProtocol.UnityLink/MessageProtocol.UnityLink.csproj
 fixtures=Test/MessageProtocol.NetStandardFixtures/bin/Release/netstandard2.1/MessageProtocol.NetStandardFixtures.dll
 consumer=Test/MessageProtocol.Tests/bin/Release/net8.0/MessageProtocol.Tests.dll
-manifest=artifacts/unity-link/MessageProtocol.consumer.link.xml
+manifest=artifacts/unity-link/Assets/MessageProtocol.Consumer/link.xml
+mutants=artifacts/unity-link/mutants
+packages=artifacts/packages-linkxml
 
-# Tests 빌드는 UnityLink 도구도 함께 빌드한다(--no-build 로 재사용).
+# Tests 빌드는 UnityLink 도구와 소비자 픽스처도 함께 빌드한다(--no-build 로 재사용).
 dotnet build Test/MessageProtocol.Tests/MessageProtocol.Tests.csproj -c Release --nologo -v quiet
 
+# 런타임 정본: 스키마 + MessageProtocol.Core 전체 보존.
 dotnet run --project "$tool" -c Release --no-build -- --validate Source/MessageProtocol/link.xml
+
+# 소비자 매니페스트: 파일명은 반드시 link.xml, 위치는 Assets/ 아래.
 dotnet run --project "$tool" -c Release --no-build -- \
   --assembly "$consumer" --assembly "$fixtures" --out "$manifest"
 dotnet run --project "$tool" -c Release --no-build -- \
   --assembly "$consumer" --assembly "$fixtures" --check "$manifest"
+
+# 리뷰가 공격한 5종 변조가 하나라도 통과하면 실패한다.
+dotnet run --project "$tool" -c Release --no-build -- \
+  --assembly "$consumer" --assembly "$fixtures" --verify-mutations "$manifest" --mutations-out "$mutants"
+
+# 패키징 회귀: 두 nupkg 모두 unity~/link.xml 을 포함해야 한다.
+dotnet pack Source/MessageProtocol/MessageProtocol.csproj -c Release -o "$packages" --nologo -v quiet
+dotnet pack Source/MessageProtocol.Core/MessageProtocol.Core.csproj -c Release -o "$packages" --nologo -v quiet
+for package in "$packages"/MessageProtocol.*.nupkg; do
+  dotnet run --project "$tool" -c Release --no-build -- --package "$package"
+done

@@ -2,7 +2,19 @@
 
 문서 변경 기록. 최신이 위.
 
-## 2026-11-30 (14) (L ¾í · Wave 4 · MP-F04 · MP-F06 정책 종결 · 3.6.1)
+## 2026-11-30 (15) (L 기능 · Wave 4 · 리뷰 FAIL 2~6·8 수정)
+
+리뷰(`.crew/reviews/lwave4-MP.md`)가 지적한 배포 경로 오류와 거짓 통과를 코드·테스트·문서에서 닫았다. F06(PASS)은 건드리지 않았다.
+
+- **파일명·위치** — Unity 가 실제로 읽는 것은 `Assets/` 아래의 **정확히 `link.xml`** 뿐이다. 가이드·스킬·README 의 `messages.link.xml`·`Assets/MessageProtocol.link.xml` 안내를 전부 `Assets/<폴더>/link.xml` 로 고쳤고, `--out` 은 다른 이름을 exit 2 로 거부한다. `Packages/` 내부 `link.xml` 배치 안내는 삭제하고, UPM 배포 시 소비자가 nupkg 의 `unity~/link.xml` 을 `Assets/` 로 복사하는 절차로 서술했다.
+- **검증기** — `preserve="nothing"`/`fields`/`methods`, 컨테이너 어셈블리명 불일치, 타입의 컨테이너 소속 변경, 루트 레벨 `<type>`, Core 어셈블리명 변경·엔트리 누락, 필수 타입 누락을 모두 실패로 판정한다. 타입 루팅은 `(어셈블리, 타입)` 키와 명시적 `preserve="all"` 로만 인정한다.
+- **도구 견고성** — `ReflectionTypeLoadException`·타입 로드 실패를 `cannot verify` 진단 + exit 3 으로 처리한다(비정상 종료 127 제거). `Assembly-CSharp.dll`+`UnityEngine.CoreModule` 픽스처로 고정했다.
+- **패키지 검사** — `--package` 가 실제 nupkg 의 `unity~/link.xml` 존재·스키마·Core 루트를 검사하고, `scripts/check-unity-linkxml` 이 `dotnet pack` 후 양쪽 패키지를 확인한다.
+- **변조 fixture** — `--verify-mutations` 가 5종 변조(보존 수준·컨테이너명·루트 타입·Core 이름·타입 누락)를 전부 거부해야 통과하며, 스크립트가 이를 게이트로 실행한다. 실측: 5/5 rejected, 양쪽 `package OK`.
+- **테스트** — `UnityLinkManifestVerifierTests.cs` 신규. UnityLink 테스트 net8.0 24건, 전체 `MessageProtocol.Tests` net8.0·net9.0 각각 **556 통과·실패 0·건너뜀 0**(543 → +13). 되돌림 프로브로 보존 수준·컨테이너 소속·Core 이름 변경·nupkg 패키징을 각각 되돌리면 해당 테스트가 실패함을 확인했다.
+- **문서** — F19 스펙·ADR-0015·Packages·README·skills·본 Changelog 의 파일명/경로/깨진 문자 두 곳(제목 접두 `L` 뒤, 검증 문장 `초…의`)을 `L 기능`·`초안의`로 수정했다.
+
+## 2026-11-30 (14) (L 기능 · Wave 4 · MP-F04 · MP-F06 정책 종결 · 3.6.1)
 
 MP-F04 는 **배포 산출물**을 추가했다 — 공개 API·와이어·생성 코드 바이트는 불변. MP-F06 은 **구현하지 않고 정책으로 종결**했다(전송 계층 중복 회피).
 
@@ -12,10 +24,10 @@ MP-F04 는 **배포 산출물**을 추가했다 — 공개 API·와이어·생�
 - **소비자 매니페스트 도구** — 신규 `Test/MessageProtocol.UnityLink` (net8.0 exe, 공개 API 없음, 솔루션 미포함 — ContractSnapshot 과 같은 경계). 빌드된 소비자 어셈블리를 리플렉션해 `IMessageSerializable<>` 구현 타입 전수에 `preserve="all"` 타입 엔트리를 생성하고(`--out`), 스키마·전수 포함을 검사하며(`--check`), 배포 파일 스키마도 검사한다(`--validate`). 이름은 IL 규약(중첩 `+`→`/`, 제네릭 정의 `` `1 `` 유지), 닫힌 구성은 생성 모듈 초기화자의 정적 `RegisterGenericConstruction<>` 호출로 이미 보존되므로 넣지 않는다.
 - **자동 주입 없음** — MSBuild 타깃으로 소비자 빌드에 끼워 넣지 않았다(Unity 는 MSBuild 를 돌리지 않는다). 명시적 1회 명령이다.
 - **검증 스크립트** — `scripts/check-unity-linkxml`(+`.cmd`): 배포 파일 스키마 → Tests+NetStandardFixtures 매니페스트 생성 → `--check` 전수 포함.
-- **가이드** — [Unity 연동 가이드](../Guides/Unity-Integration.md) — 설치 3경로, UPM 호환 배치(`Packages/com.ds.messageprotocol/` + `package.json` + `RoslynAnalyzer` 라벨), link.xml 2개 운용, 증상별 진단, 보증/비보증 표.
+- **가이드** — [Unity 연동 가이드](../Guides/Unity-Integration.md) — 설치 3경로, UPM 호환 배치(`Packages/com.ds.messageprotocol/` + `package.json` + `RoslynAnalyzer` 라벨), `Assets/<폴더>/link.xml` 2개 운용(정확한 파일명·패키지 내부 무시), 증상별 진단, 보증/비보증 표.
 - **버전** — **3.6.1 (patch)**: 소비자 코드 재컴파일 이유가 없다(선례 3.2.1).
 
-검증: 빌드 경고 0·오류 0, `MessageProtocol.Tests` net8.0·net9.0 각각 **543 통과·실패 0·건너뜀 0**(532 → +11). 스크립트 실측 `link.xml covers all 74 message types in 2 assembl(y/ies)`. 되돌림 프로브: 생성 매니페스트에서 타입 엔트리를 지우면 누락 탐지 테스트가 실패한다 — 초���의 "어셈블리 속성 생략 = 전체 보존" 오판을 이 프로브가 실제로 잡았다(수정: 자식이 있으면 컨테이너로 간주). **한계: 실제 IL2CPP 스트리핑 빌드는 저장소 CI 범위 밖** — Unity 배치모드가 없어 UniNet 샌드박스에서 수동 검증한다.
+검증: 빌드 경고 0·오류 0, `MessageProtocol.Tests` net8.0·net9.0 각각 **543 통과·실패 0·건너뜀 0**(532 → +11). 스크립트 실측 `link.xml covers all 74 message types in 2 assembl(y/ies)`. 되돌림 프로브: 생성 매니페스트에서 타입 엔트리를 지우면 누락 탐지 테스트가 실패한다 — 초안의 "어셈블리 속성 생략 = 전체 보존" 오판을 이 프로브가 실제로 잡았다(수정: 자식이 있으면 컨테이너로 간주). **한계: 실제 IL2CPP 스트리핑 빌드는 저장소 CI 범위 밖** — Unity 배치모드가 없어 UniNet 샌드박스에서 수동 검증한다.
 
 ### MP-F06 — 압축: 구현하지 않음(정책 종결)
 

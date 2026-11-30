@@ -342,14 +342,14 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | 항목 | 스펙 |
 | ----- | ---- |
 | 패키지 산출물 | `MessageProtocol`·`MessageProtocol.Core` nupkg 에 `unity~/link.xml` 동봉(정본 `Source/MessageProtocol/link.xml`). 내용은 `<assembly fullname="MessageProtocol.Core" preserve="all" />` 한 줄 — 리플렉션 폴백은 필요한 멤버를 정적으로 알 수 없어 어셈블리 전체 보존이 유일한 안전 최소. `preserve` 를 **명시**한다(생략 = 전체 보존이라는 암묵 규칙에 기대지 않는다) |
-| 폴더 규약 | `unity~` — 끝 `~` 폴더는 Unity 애셋 파이프라인이 임포트하지 않는다. 소비자가 `Assets/` 로 **복사해서 쓰는 데이터**이고, `Assets/` 의 기존 `link.xml` 과 이름이 충돌하지 않는다 |
-| 소비자 매니페스트 | `Test/MessageProtocol.UnityLink` (net8.0 exe, 공개 API 없음) — 빌드된 소비자 어셈블리를 리플렉션해 `IMessageSerializable<>` 구현 타입 전수에 `<type fullname="…" preserve="all" />` 를 생성. 생성 코드와 손으로 쓴 메시지를 구분하지 않는다(등록 경로 동일) |
+| 폴더 규약 | `unity~` — 끝 `~` 폴더는 Unity 애셋 파이프라인이 임포트하지 않는다. 소비자가 **`Assets/<폴더>/link.xml`** 로 복사해 쓰는 데이터다. Unity 는 `Assets/` 아래에서 이름이 정확히 `link.xml` 인 파일만 읽으므로 복사할 때 이름을 바꾸지 않는다. 디렉터리가 다르면 기존 `link.xml` 과 공존하며 Unity 가 병합한다 |
+| 소비자 매니페스트 | `Test/MessageProtocol.UnityLink` (net8.0 exe, 공개 API 없음) — 빌드된 소비자 어셈블리를 리플렉션해 `IMessageSerializable<>` 구현 타입 전수에 `<type fullname="…" preserve="all" />` 를 생성. 생성 코드와 손으로 쓴 메시지를 구분하지 않는다(등록 경로 동일). `--out` 은 파일 이름이 `link.xml` 이 아니면 exit 2 로 거부한다 |
 | 이름 규약 | IL 규약 — 중첩 타입 `+` → `/`, 제네릭 **정의**는 arity 접미사(`` `1 ``) 유지. 닫힌 구성(`Envelope<Ping>`)은 넣지 않는다(모듈 초기화자의 `RegisterGenericConstruction<Envelope<Ping>>()` 정적 호출로 이미 보존) |
 | 자동 주입 없음 | MSBuild 타깃으로 소비자 빌드에 끼워 넣지 않는다 — Unity 는 MSBuild 를 돌리지 않고, .NET 소비자 빌드에 파일 쓰기 부작용을 만들지 않는다. 생성은 명시적 1회 명령(`--out`) |
-| UPM 배치 | `Packages/com.ds.messageprotocol/` 에 `package.json` + `Runtime/*.dll` + `link.xml` 을 두는 절차를 가이드에 문서화. 분석기 DLL `.meta` 에 `RoslynAnalyzer` 라벨이 필요하다 |
+| UPM 배치 | `Packages/com.ds.messageprotocol/` 에 `package.json` + `Runtime/*.dll` 을 두는 절차를 가이드에 문서화. **패키지 폴더 안에는 `link.xml` 을 넣지 않는다** — Unity 는 `Packages/` 내부 링커 디스크립터를 읽지 않는다. 소비자가 nupkg 의 `unity~/link.xml` 또는 안내된 한 줄을 `Assets/<폴더>/link.xml` 로 복사한다. 분석기 DLL `.meta` 에 `RoslynAnalyzer` 라벨이 필요하다 |
 | 버전 | **3.6.1 (patch)** — 공개 API·와이어·생성 코드 바이트 불변, 패키지 내용물·문서·도구만 추가(선례 3.2.1) |
 
-검증: `Test/MessageProtocol.Tests/UnityLinkManifestTests.cs` 11건 — 배포 link.xml 스키마·Core 전체 보존, 생성 매니페스트의 전수 포함(실측 Tests 69 + NetStandardFixtures 5 = **74타입/2어셈블리**), 다중 어셈블리, 타입 엔트리 누락 탐지, 스키마 거부 5종(루트·fullname·preserve·미지원 요소·비정형 XML), IL 이름 규약(`` `1 ``·`/`), 자식 없는 `<assembly>` = 전체 보존. 스크립트 `scripts/check-unity-linkxml`(+`.cmd`)이 ① 배포 파일 스키마 ② 매니페스트 생성 ③ `--check` 전수 포함을 실행한다. 되돌림 프로브: 생성 매니페스트에서 타입 엔트리를 지우면 누락 탐지 테스트가 실패한다(초안의 "어셈블리 속성 생략 = 전체 보존" 오판을 이 프로브가 실제로 잡았다). **한계: 실제 IL2CPP 스트리핑 빌드는 이 저장소 CI 범위 밖** — Unity 배치모드가 없어 UniNet 샌드박스에서 수동 검증한다(가이드 6절 표).
+검증: `Test/MessageProtocol.Tests/UnityLinkManifestTests.cs` + `UnityLinkManifestVerifierTests.cs` 24건(net8.0 실측) — 배포 link.xml 스키마·Core 전체 보존, 생성 매니페스트의 전수 포함(실측 Tests 69 + NetStandardFixtures 5 = **74타입/2어셈블리**), 다중 어셈블리, 타입 엔트리 누락 탐지, 스키마 거부(루트 레벨 `<type>`·fullname·preserve·미지원 요소·비정형 XML), IL 이름 규약(`` `1 ``·`/`), 자식 없는 `<assembly>` = 전체 보존. 검증기는 추가로 **`preserve="nothing"`/`fields`/`methods` 미루팅**, **컨테이너 어셈블리명 불일치**, **타입을 다른 컨테이너로 이동**, **Core 어셈블리명 변경·엔트리 누락**, **필수 타입 누락**을 실패로 판정한다. 5종 변조 fixture(`--verify-mutations`)가 각 조건을 실제로 거부하는지 확인하고 mutant XML 을 남긴다. 소비자 의존성 누락(`ReflectionTypeLoadException`)은 `Assembly-CSharp.dll`+`UnityEngine.CoreModule` 픽스처로 **exit 3(검증 불가)** 에 고정했다. 스크립트 `scripts/check-unity-linkxml`(+`.cmd`)이 ① 배포 파일 스키마 ② 매니페스트 생성(`Assets/MessageProtocol.Consumer/link.xml`) ③ `--check` 전수 포함 ④ 변조 5종 거부 ⑤ 양쪽 nupkg 의 `unity~/link.xml` 실물 검사를 실행한다. **한계: 실제 IL2CPP 스트리핑 빌드는 이 저장소 CI 범위 밖** — Unity 배치모드가 없어 UniNet 샌드박스에서 수동 검증한다(가이드 6절 표).
 
 ## F20. 압축 — 전송 계층 제공, MP 미구현 (MP-F06 · 정책 종결)
 

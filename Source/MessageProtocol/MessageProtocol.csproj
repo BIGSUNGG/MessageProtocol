@@ -19,8 +19,8 @@ Targets netstandard2.1 (Unity-compatible) and net6.0+. This single package insta
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Unity는 UPM 폴더를 소비하므로 nupkg 안에 링커 디스크립터를 함께 넣는다 — 소비자는 Assets/로 복사
-         (Document/Guides/Unity-Integration.md). 산출물 검증: scripts/check-unity-linkxml -->
+    <!-- Unity는 패키지 폴더 안의 link.xml 을 읽지 않는다. nupkg 에 unity~/link.xml 로 넣고 소비자가
+         Assets/<폴더>/link.xml 로 복사한다 — Document/Guides/Unity-Integration.md. 검증: scripts/check-unity-linkxml -->
     <None Update="link.xml" Pack="true" PackagePath="unity~\" />
   </ItemGroup>
 
