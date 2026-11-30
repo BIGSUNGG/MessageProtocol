@@ -4,7 +4,7 @@ A source-generated binary message serialization library for .NET, built for game
 
 - **Targets:** `netstandard2.1` (Unity-compatible) and `net6.0+`
 - **Wire format:** compact binary headers (1–7 bytes) + little-endian payload, strict UTF-8 strings
-- **Version:** 3.5.0
+- **Version:** 3.6.0
 
 ## Packages
 
@@ -326,6 +326,32 @@ if (!MessageSerializer.TryDeserializeInto(ref frame, handler.Message, out string
 The overwrite is complete, never a merge: a reference member the wire marks `null` becomes `null`, so nothing of the previous payload survives. A member that already holds a `List<T>` is cleared and refilled in place (same instance, no reallocation); arrays are replaced, and nested objects are always new instances because the wire carries no object identity. The frame guards are the same ones the allocating path uses — a wrong-type frame or a generic frame of another construction is rejected before the target is touched, and `NonId` trailing bytes are rejected with the same rule.
 
 Rejection is not a rollback: a rejected header leaves the target untouched, a failure mid-payload leaves the members already read applied, and the reader is never advanced on failure. `false` means the frame was rejected — configuration and receiver errors throw instead: a missing populate delegate, or a hand-written populate delegate that itself throws `ArgumentException`, surfaces as `InvalidOperationException` naming the delegate. Reuse works for generated non-generic messages and for hand-written types that call `MessageSerializer.RegisterPopulate` themselves; closed generic constructions have no populate delegate and throw `InvalidOperationException`.
+
+### Streaming and zero-copy serialization (3.6.0)
+
+Large frames no longer need a completed `byte[]` in the middle. Send straight into the transport's own buffer, and receive from a `ReadOnlySequence<byte>` or a `Stream`:
+
+```csharp
+// send: writes into the sink's chunks — no intermediate frame copy
+MessageSerializer.Serialize(message, bufferWriter);            // IBufferWriter<byte>
+
+// receive from a sequence: single-segment slices are read in place,
+// multi-segment ones are linearized once through ArrayPool
+var placed = MessageSerializer.Deserialize<OrderPlaced>(sequence);
+
+// receive from a stream when the transport already knows the frame length
+using var reader = new MessageStreamReader(stream);           // reuses its pooled buffer
+if (reader.TryReadFrame<OrderPlaced>(frameLength, out var frame))
+    Handle(frame);
+else
+    await WaitForAsync(reader.NeededBytes);                   // nothing was consumed
+```
+
+The wire format is unchanged — there is no length prefix, so the caller owns the frame length, exactly as `Deserialize(ref MessageBufferReader)` already required. `TryDeserialize`/`TryReadFrame` report `DeserializeStatus.NeedMoreData` (plus how many bytes are missing) instead of throwing while a frame is still arriving, and they keep the bytes already received. Corrupt frames keep their old classification: empty input is `ArgumentException`, a frame cut off by EOF is `EndOfStreamException`, bad headers and `NonId` trailing bytes are `InvalidDataException`.
+
+A writer created from an `IBufferWriter<byte>` (`MessageBufferWriter.Create(sink)`) has no frame buffer of its own: `WrittenSpan`, `Capacity`, `GetSpan`, `Advance`, `PatchInt32`, `ToArray` and `ToPooledBuffer` throw `NotSupportedException` there. Write through the `Write*` methods and call `Complete()` to commit the frame (disposing without completing discards the tail). For a measured comparison: a 1 MB payload costs **0 allocated bytes** through the sink path versus at least 1 MB through `byte[]`, with byte-identical frames.
+
+All generated messages also expose `Serialize(T, IBufferWriter<byte>)` and `Deserialize(ReadOnlySequence<byte>)`, so a generated call site can pick either path.
 
 ### Inspecting a frame (`MessageFrame`)
 

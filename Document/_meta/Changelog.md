@@ -2,6 +2,31 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-30 (12) (L 기능 · Wave 3 · MP-F03·MP-F07 · 3.6.0)
+
+두 기능 모두 **순수 추가형**이다 — 와이어·카탈로그·지문·기존 진입점 바이트와 분류는 불변, 기존 499 테스트가 그대로 통과한다. 신규 31건이 스트리밍 계약과 진단 위치를 고정한다. 버전 **3.6.0**, ADR 신규 1건([ADR-0014](../05-Decisions/ADR-0014-streaming-entry-points.md)).
+
+### MP-F03 — 스트림·시퀀스 기반 무복사 경로
+
+- **송신** — `MessageBufferWriter` 에 **sink 모드** (`Create(IBufferWriter<byte>, int maxNestingDepth = 64)`, `IsStreaming`, `Complete()`) 를 추가했다. 프레임 버퍼 없이 `Write*` 가 sink 의 `GetSpan` 청크에 직접 쓰고, `Complete()` 가 잔여를 커밋하며 `Dispose()` 는 **미커밋 꼬리를 폐기**한다(부분 프레임을 sink 에 남기지 않음). 기존 경로는 메서드마다 `if (_sink is not null)` 분기 하나만 늘었고 기본 코드·바이트는 그대로다. sink 모드에서 `WrittenSpan`·`Capacity`·`GetSpan`·`Advance`·`PatchInt32`·`ToArray`·`ToPooledBuffer` 는 `NotSupportedException`(조용한 빈 결과로 유실을 숨기지 않는다).
+- **새 진입점** — `MessageSerializer.Serialize<T>(T, IBufferWriter<byte>)`·`Serialize(object, …)`(스코프 인지 포함), `Deserialize<T>(ReadOnlySequence<byte>)`·`Deserialize(ReadOnlySequence<byte>)`(단일 세그먼트 무복사 / 다중 세그먼트는 `ArrayPool` 1회 선형화), `TryDeserialize<T>(seq, frameLength, out T, out long bytesNeeded)`(+object), `DeserializeFromStream<T>(Stream[, frameLength])`(+object), `MessageStreamReader`(`TryReadFrame<T>`, `BufferedBytes`, `NeededBytes`), `DeserializeStatus{Success,NeedMoreData}`.
+- **부분 읽기** — 데이터가 모자라면 **파싱을 시작하지 않고** `NeedMoreData` + 부족 바이트 수를 돌려준다. 흐름 제어에 예외를 쓰지 않고, 스트림 경로는 필요한 만큼만 `Read` 하며 도착분을 보존한다. 프레임 손상은 종전 분류 유지(빈 입력 `ArgumentException`, 프레임 중간 EOF `EndOfStreamException`, 헤더·와이어 불법·NonId 잔여 `InvalidDataException`).
+- **프레이밍** — 와이어에 길이 접두사를 넣지 않았다. `frameLength` 는 호출자(전송 계층) 소유이며, 기존 `byte[]` 경로의 바이트·NonId 길이 계약은 그대로다(ADR-0004·ADR-0006 불변 유지).
+- **생성기** — 모든 메시지에 `Serialize({T}, IBufferWriter<byte>)`·`Deserialize(ReadOnlySequence<byte>)` 오버로드를 추가 방출한다. 본문은 기존 `SerializerCache<T>` 델리게이트 호출이라 와이어 생성 로직은 여전히 한 곳이다(파생 타입 숨김 때문에 `ReadOnlySequence` 쪽만 `new`).
+- **이름 결정** — `Stream` 진입점을 `Deserialize(Stream)` 로 두면 `Deserialize<T>(null!)` 같은 기존 호출이 `byte[]` 오버로드와 모호해져(CS0121 — 소스 호환성 파괴) `DeserializeFromStream` 으로 분리했다.
+- **할당 실측** — 1MB 페이로드에서 sink 경로의 스레드 할당 증가 **0바이트**, 기존 `byte[]` 경로 ≥1MB, 두 프레임 바이트 동일.
+
+### MP-F07 — 생성기 IDE 경험
+
+- **위치 정밀화** — 신규 `DiagnosticLocations` 가 `MSGPROT005`(id 범위)·`MSGPROT013`(카테고리 범위)·`MSGPROT018`(인자 불일치) 을 `[Message]` 의 **해당 생성자 인자**에, `MSGPROT002` 를 `partial` 이 아닌 **컨테이닝 타입**에 놓는다(이름 인자 `id: 16777216` = `NameColon` 구문도 처리, 해석 실패는 타입 위치 폴백, `CancellationToken` 관통). `MSGPROT001` 은 종전 타입 식별자 위치 유지.
+- **메시지** — `MSGPROT001`("add the 'partial' modifier …")·`MSGPROT002`("nested inside '{1}', which is not partial …" — 컨테이닝 타입 이름 추가) 가 수정 방법을 문장으로 지시한다. 나머지 진단 메시지·ID·심각도 불변.
+- **카탈로그 골든** — 신규 테스트가 `AnalyzerReleases.Shipped.md`+`Unshipped.md` 의 `Rule ID | Category | Severity` 행과 descriptor 표(리플렉션) 를 대조한다("Removed Rules" 는 live 로 요구하지 않음). 등재 수 정정: 문서·features.md 의 "19종" 은 stale — 실제 **22종**(Shipped 16 + Unshipped 6).
+- **CodeFixProvider 기각** — `Microsoft.CodeAnalysis.Workspaces.Common` 의존성 + IDE 전용 어셈블리 배포가 Unity 6.0(Roslyn 4.3) 리스크 대비 이득보다 크다. 위치·메시지 개선이 같은 목표(IDE 안에서 고칠 곳을 즉시 알 수 있게)를 의존성 0으로 달성하며 후속 후보로 남긴다.
+- **Incremental generator** — 이미 `IIncrementalGenerator` + `ForAttributeWithMetadataName` 이므로 전환 없음 → 지원 SDK/Roslyn 최소 버전 영향 없음(`RoslynAnalyzerApiVersion` 4.3.0 유지).
+
+- **문서** — `Feature-Spec` F17·F18 및 스트리밍 행, `Public-API`(스트리밍 표·진단 위치 절·MessageSerializer 표 2행), 신규 [ADR-0014](../05-Decisions/ADR-0014-streaming-entry-points.md), README(3.6.0·스트리밍절), `skills/messageprotocol/SKILL.md`, `Packages.md` 버전, 본 Changelog.
+- **검증** — `MessageProtocol.sln` 빌드 경고 0·오류 0, `MessageProtocol.Tests` net8.0·net9.0 각각 **530 통과·실패 0·건너뜀 0**(499 → +23 F03 → +8 F07). 골든 카탈로그·기존 와이어 무변경. 되돌림 프로브 3건: ① sink 송신을 `SerializePooled`+`Write` 로 되돌리면 1MB 할당 테스트 실패, ② 진단 위치를 타입 `Location` 으로 되돌리면 스쿼글 텍스트 단언 5건 실패, ③ descriptor 를 릴리스 노트에 올리지 않으면 카탈로그 테스트 실패.
+
 ## 2026-11-30 (11) (L 기능 · Wave 2 · 리뷰 N1~N6 수정 · 3.5.0)
 
 Wave 2 리뷰(`.crew/reviews/lwave2-MP.md`)가 BLOCK 이었고 이 라운드에서 N1~N6 을 전부 처리했다. 계약·와이어·골든은 그대로이고, 파괴적 변경이 없어 새 ADR 은 만들지 않았다(ADR-0013 을 정정·보강).

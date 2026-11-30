@@ -8,7 +8,9 @@ using System.Text;
 namespace MessageProtocol.Serialize
 {
     /// <summary>
-    /// Forward-only pooled byte buffer writer. Rents from ArrayPool and grows automatically when needed.
+    /// Forward-only byte writer. The default mode rents from ArrayPool and grows automatically; the sink mode
+    /// (<see cref="Create(IBufferWriter{byte}, int)"/>) writes straight into a caller-owned <see cref="IBufferWriter{T}"/>
+    /// and keeps no frame-sized buffer of its own.
     /// Writes little-endian fixed-width primitives plus length-prefixed strings and byte segments.
     /// </summary>
     public ref struct MessageBufferWriter
@@ -19,10 +21,18 @@ namespace MessageProtocol.Serialize
         /// </summary>
         public const int DefaultMaxNestingDepth = MessageBufferReader.DefaultMaxNestingDepth;
 
+        /// <summary>Smallest span requested from a sink at a time; larger writes ask for exactly what they need.</summary>
+        const int DefaultSinkChunkSize = 4096;
+
         byte[] _buffer;
         int _position;
         int _depth;
         int _maxNestingDepth;
+        IBufferWriter<byte>? _sink;
+        Span<byte> _sinkSpan;
+        int _sinkOffset;
+        long _sinkCommitted;
+        bool _sinkCompleted;
 
         MessageBufferWriter(byte[] buffer, int maxNestingDepth)
         {
@@ -30,6 +40,24 @@ namespace MessageProtocol.Serialize
             _position = 0;
             _depth = 0;
             _maxNestingDepth = maxNestingDepth;
+            _sink = null;
+            _sinkSpan = default;
+            _sinkOffset = 0;
+            _sinkCommitted = 0;
+            _sinkCompleted = false;
+        }
+
+        MessageBufferWriter(IBufferWriter<byte> sink, int maxNestingDepth)
+        {
+            _buffer = Array.Empty<byte>();
+            _position = 0;
+            _depth = 0;
+            _maxNestingDepth = maxNestingDepth;
+            _sink = sink;
+            _sinkSpan = default;
+            _sinkOffset = 0;
+            _sinkCommitted = 0;
+            _sinkCompleted = false;
         }
 
         public static MessageBufferWriter Create(int initialCapacity = 256)
@@ -51,10 +79,88 @@ namespace MessageProtocol.Serialize
             return new MessageBufferWriter(buffer, maxNestingDepth);
         }
 
-        public int Length => _position;
-        public int Capacity => _buffer.Length;
-        public Span<byte> WrittenSpan => _buffer.AsSpan(0, _position);
-        public ReadOnlySpan<byte> WrittenReadOnlySpan => _buffer.AsSpan(0, _position);
+        /// <summary>
+        /// Creates a writer that writes straight into <paramref name="sink"/> instead of renting a frame-sized buffer:
+        /// the caller keeps ownership of the destination and payload bytes are copied at most once from their source.
+        /// Call <see cref="Complete"/> after a successful frame; <see cref="Dispose"/> discards an uncommitted tail.
+        /// </summary>
+        /// <param name="sink">Destination buffer writer (a PipeWriter, ArrayBufferWriter or similar).</param>
+        /// <param name="maxNestingDepth">Nesting depth limit — same contract as <see cref="Create(int, int)"/>.</param>
+        public static MessageBufferWriter Create(IBufferWriter<byte> sink, int maxNestingDepth = DefaultMaxNestingDepth)
+        {
+            if (sink is null) throw new ArgumentNullException(nameof(sink));
+            if (maxNestingDepth <= 0) ThrowInvalidMaxNestingDepth(maxNestingDepth);
+            return new MessageBufferWriter(sink, maxNestingDepth);
+        }
+
+        /// <summary>True when this writer targets an <see cref="IBufferWriter{T}"/> instead of a rented buffer.</summary>
+        public bool IsStreaming => _sink is not null;
+
+        public int Length => _sink is null ? _position : CheckedSinkLength();
+
+        /// <summary>Rented-buffer capacity. Not meaningful for a streaming writer, which throws <see cref="NotSupportedException"/>.</summary>
+        public int Capacity => _sink is null ? _buffer.Length : throw NoWrittenBuffer();
+
+        /// <summary>Written bytes in the rented buffer. A streaming writer throws <see cref="NotSupportedException"/> — the sink owns them.</summary>
+        public Span<byte> WrittenSpan => _sink is null ? _buffer.AsSpan(0, _position) : throw NoWrittenBuffer();
+
+        /// <summary>Written bytes in the rented buffer. A streaming writer throws <see cref="NotSupportedException"/> — the sink owns them.</summary>
+        public ReadOnlySpan<byte> WrittenReadOnlySpan => _sink is null ? _buffer.AsSpan(0, _position) : throw NoWrittenBuffer();
+
+        int CheckedSinkLength()
+        {
+            long length = _sinkCommitted + _sinkOffset;
+            if (length > MaxBufferLength) ThrowGrowBeyondMaxBuffer(length);
+            return (int)length;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        Span<byte> GetSinkSpan(int size)
+        {
+            var span = ReserveSinkSpan(size);
+            _sinkOffset += size;
+            return span;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        Span<byte> ReserveSinkSpan(int size)
+        {
+            if (_sinkSpan.Length - _sinkOffset < size) GetSinkChunk(size);
+            return _sinkSpan.Slice(_sinkOffset, size);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void GetSinkChunk(int size)
+        {
+            if (_sinkCompleted) ThrowWriteAfterComplete();
+            FlushSinkSpan();
+            _sinkSpan = _sink!.GetSpan(size > DefaultSinkChunkSize ? size : DefaultSinkChunkSize);
+        }
+
+        /// <summary>Hands the buffered sink chunk to the destination. Bytes are never re-read after this point.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void FlushSinkSpan()
+        {
+            int count = _sinkOffset;
+            if (count > 0)
+            {
+                _sink!.Advance(count);
+                _sinkCommitted += count;
+            }
+            _sinkOffset = 0;
+            _sinkSpan = default;
+        }
+
+        /// <summary>
+        /// Commits the current sink chunk. No-op for the rented-buffer mode. After this call the frame is final in the sink;
+        /// a failed serialization must not reach it (the caller should complete the sink with the error, e.g. <c>PipeWriter.Complete(ex)</c>).
+        /// </summary>
+        public void Complete()
+        {
+            if (_sink is null || _sinkCompleted) return;
+            FlushSinkSpan();
+            _sinkCompleted = true;
+        }
 
         /// <summary>Maximum nesting depth this writer allows.</summary>
         public int MaxNestingDepth => _maxNestingDepth;
@@ -92,6 +198,7 @@ namespace MessageProtocol.Serialize
         {
             // Negative sizes used to be blocked only incidentally by the Span constructor's ArgumentOutOfRange — now an explicit API contract (KI-37).
             if (size < 0) ThrowNegativeSpanSize(size);
+            if (_sink is not null) throw NoWrittenBuffer();
             EnsureCapacity(size);
             var span = _buffer.AsSpan(_position, size);
             _position += size;
@@ -103,6 +210,7 @@ namespace MessageProtocol.Serialize
         {
             // A negative Advance rewinds the position, so later writes would overwrite already-written payload (Known-Issues KI-21).
             if (count < 0) ThrowNegativeCount(count);
+            if (_sink is not null) throw NoWrittenBuffer();
             if ((uint)(_position + count) > (uint)_buffer.Length)
             {
                 ThrowAdvanceBeyondCapacity();
@@ -114,6 +222,14 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void EnsureCapacity(int additional)
         {
+            if (_sink is not null)
+            {
+                // The sink supplies the storage; the payload limit still applies to the frame as a whole.
+                long total = _sinkCommitted + _sinkOffset + additional;
+                if (additional < 0 || total > MaxBufferLength) ThrowGrowBeyondMaxBuffer(total);
+                return;
+            }
+
             // long comparison — `_position + additional` in int arithmetic overflows to negative for GB-scale requests,
             // making the growth guard pass falsely; the subsequent `AsSpan`/`CopyTo` then throws an exception that hides the cause (Known-Issues KI-7).
             if ((long)_position + additional > _buffer.Length)
@@ -166,6 +282,11 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteByte(byte value)
         {
+            if (_sink is not null)
+            {
+                GetSinkSpan(1)[0] = value;
+                return;
+            }
             EnsureCapacity(1);
             _buffer[_position++] = value;
         }
@@ -179,6 +300,11 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteInt16(short value)
         {
+            if (_sink is not null)
+            {
+                BinaryPrimitives.WriteInt16LittleEndian(GetSinkSpan(2), value);
+                return;
+            }
             EnsureCapacity(2);
             BinaryPrimitives.WriteInt16LittleEndian(_buffer.AsSpan(_position), value);
             _position += 2;
@@ -187,6 +313,11 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteUInt16(ushort value)
         {
+            if (_sink is not null)
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(GetSinkSpan(2), value);
+                return;
+            }
             EnsureCapacity(2);
             BinaryPrimitives.WriteUInt16LittleEndian(_buffer.AsSpan(_position), value);
             _position += 2;
@@ -195,6 +326,11 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteInt32(int value)
         {
+            if (_sink is not null)
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(GetSinkSpan(4), value);
+                return;
+            }
             EnsureCapacity(4);
             BinaryPrimitives.WriteInt32LittleEndian(_buffer.AsSpan(_position), value);
             _position += 4;
@@ -203,6 +339,11 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteUInt32(uint value)
         {
+            if (_sink is not null)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(GetSinkSpan(4), value);
+                return;
+            }
             EnsureCapacity(4);
             BinaryPrimitives.WriteUInt32LittleEndian(_buffer.AsSpan(_position), value);
             _position += 4;
@@ -211,6 +352,11 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteInt64(long value)
         {
+            if (_sink is not null)
+            {
+                BinaryPrimitives.WriteInt64LittleEndian(GetSinkSpan(8), value);
+                return;
+            }
             EnsureCapacity(8);
             BinaryPrimitives.WriteInt64LittleEndian(_buffer.AsSpan(_position), value);
             _position += 8;
@@ -219,6 +365,11 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteUInt64(ulong value)
         {
+            if (_sink is not null)
+            {
+                BinaryPrimitives.WriteUInt64LittleEndian(GetSinkSpan(8), value);
+                return;
+            }
             EnsureCapacity(8);
             BinaryPrimitives.WriteUInt64LittleEndian(_buffer.AsSpan(_position), value);
             _position += 8;
@@ -227,6 +378,11 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteSingle(float value)
         {
+            if (_sink is not null)
+            {
+                BinaryPrimitivesCompat.WriteSingleLittleEndian(GetSinkSpan(4), value);
+                return;
+            }
             EnsureCapacity(4);
             BinaryPrimitivesCompat.WriteSingleLittleEndian(_buffer.AsSpan(_position), value);
             _position += 4;
@@ -235,6 +391,11 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteDouble(double value)
         {
+            if (_sink is not null)
+            {
+                BinaryPrimitivesCompat.WriteDoubleLittleEndian(GetSinkSpan(8), value);
+                return;
+            }
             EnsureCapacity(8);
             BinaryPrimitivesCompat.WriteDoubleLittleEndian(_buffer.AsSpan(_position), value);
             _position += 8;
@@ -247,6 +408,11 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteDecimal(decimal value)
         {
+            if (_sink is not null)
+            {
+                WriteDecimalBytes(GetSinkSpan(16), value);
+                return;
+            }
             EnsureCapacity(16);
             Span<decimal> temp = stackalloc decimal[1];
             temp[0] = value;
@@ -262,6 +428,11 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteBytes(ReadOnlySpan<byte> value)
         {
+            if (_sink is not null)
+            {
+                value.CopyTo(GetSinkSpan(value.Length));
+                return;
+            }
             EnsureCapacity(value.Length);
             value.CopyTo(_buffer.AsSpan(_position));
             _position += value.Length;
@@ -289,6 +460,15 @@ namespace MessageProtocol.Serialize
                 ThrowStringTooLarge(value.Length);
             }
             // The guard above ensures required ≤ MaxBufferLength - _position < int.MaxValue, so the narrowing cast and later int arithmetic are safe.
+            if (_sink is not null)
+            {
+                // Reserve the upper bound but commit only the bytes actually encoded, so the sink has no gap.
+                var sinkSpan = ReserveSinkSpan((int)required);
+                int encoded = StrictUtf8.GetBytes(value.AsSpan(), sinkSpan.Slice(4));
+                BinaryPrimitives.WriteInt32LittleEndian(sinkSpan, encoded);
+                _sinkOffset += 4 + encoded;
+                return;
+            }
             EnsureCapacity((int)required);
             int written = StrictUtf8.GetBytes(value, 0, value.Length, _buffer, _position + 4);
             BinaryPrimitives.WriteInt32LittleEndian(_buffer.AsSpan(_position), written);
@@ -305,6 +485,19 @@ namespace MessageProtocol.Serialize
         /// <summary>Writes an unsigned 32-bit value as LEB128 varint (1–5 bytes).</summary>
         public void WriteVarUInt(uint value)
         {
+            if (_sink is not null)
+            {
+                var span = ReserveSinkSpan(5);
+                int count = 0;
+                while (value >= 0x80)
+                {
+                    span[count++] = (byte)(value | 0x80);
+                    value >>= 7;
+                }
+                span[count++] = (byte)value;
+                _sinkOffset += count;
+                return;
+            }
             EnsureCapacity(5);
             while (value >= 0x80)
             {
@@ -324,6 +517,19 @@ namespace MessageProtocol.Serialize
         /// <summary>Writes an unsigned 64-bit value as LEB128 varint (1–10 bytes).</summary>
         public void WriteVarULong(ulong value)
         {
+            if (_sink is not null)
+            {
+                var span = ReserveSinkSpan(10);
+                int count = 0;
+                while (value >= 0x80)
+                {
+                    span[count++] = (byte)(value | 0x80);
+                    value >>= 7;
+                }
+                span[count++] = (byte)value;
+                _sinkOffset += count;
+                return;
+            }
             EnsureCapacity(10);
             while (value >= 0x80)
             {
@@ -361,6 +567,7 @@ namespace MessageProtocol.Serialize
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void PatchInt32(int offset, int value)
         {
+            if (_sink is not null) throw NoWrittenBuffer();
             // `_position - 4` can be negative, so use two comparisons instead of the uint trick
             // (wrapping in uint turns the negative into a huge positive when Length < 4, letting every offset pass).
             if (offset < 0 || offset > _position - 4)
@@ -374,6 +581,7 @@ namespace MessageProtocol.Serialize
         /// <summary>Transfers buffer ownership to a <see cref="PooledBuffer"/> and empties the writer.</summary>
         public PooledBuffer ToPooledBuffer()
         {
+            if (_sink is not null) throw NoWrittenBuffer();
             var owner = PooledBuffer.FromRented(_buffer, _position);
             _buffer = Array.Empty<byte>();
             _position = 0;
@@ -384,20 +592,58 @@ namespace MessageProtocol.Serialize
         /// <summary>Copies the written content into a new byte[] and returns it (compatibility path).</summary>
         public byte[] ToArray()
         {
+            if (_sink is not null) throw NoWrittenBuffer();
             if (_position == 0) return Array.Empty<byte>();
             var result = new byte[_position];
             Buffer.BlockCopy(_buffer, 0, result, 0, _position);
             return result;
         }
 
+        /// <summary>
+        /// Releases the rented buffer. A streaming writer keeps no frame buffer: an uncommitted sink chunk is discarded
+        /// (call <see cref="Complete"/> first for a successful frame), so a failed serialization never commits a partial tail.
+        /// </summary>
         public void Dispose()
         {
+            if (_sink is not null)
+            {
+                _sinkSpan = default;
+                _sinkOffset = 0;
+                _sink = null;
+                return;
+            }
             if (_buffer.Length > 0)
             {
                 ArrayPool<byte>.Shared.Return(_buffer);
                 _buffer = Array.Empty<byte>();
                 _position = 0;
             }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static NotSupportedException NoWrittenBuffer()
+        {
+            throw new NotSupportedException(
+                "A streaming MessageBufferWriter (created from an IBufferWriter<byte>) has no frame buffer of its own: " +
+                "WrittenSpan, Capacity, GetSpan, Advance, PatchInt32, ToArray and ToPooledBuffer are unavailable. " +
+                "Write through the writer's Write* methods and call Complete() to commit the frame to the sink.");
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ThrowWriteAfterComplete()
+        {
+            throw new InvalidOperationException("The streaming writer was completed; no further bytes can be written to the sink.");
+        }
+
+        static void WriteDecimalBytes(Span<byte> span, decimal value)
+        {
+            Span<decimal> temp = stackalloc decimal[1];
+            temp[0] = value;
+            ReadOnlySpan<int> raw = MemoryMarshal.Cast<decimal, int>(temp);
+            BinaryPrimitives.WriteInt32LittleEndian(span, raw[2]);          // lo
+            BinaryPrimitives.WriteInt32LittleEndian(span.Slice(4), raw[3]); // mid
+            BinaryPrimitives.WriteInt32LittleEndian(span.Slice(8), raw[1]); // hi
+            BinaryPrimitives.WriteInt32LittleEndian(span.Slice(12), raw[0]);// flags
         }
 
         static void ThrowAdvanceBeyondCapacity()

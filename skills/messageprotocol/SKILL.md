@@ -146,12 +146,20 @@ Anything else (interface-typed containers `IDictionary<,>`/`ISet<>`, `SortedDict
 | `Deserialize(byte[] \| ReadOnlySpan<byte> \| ReadOnlyMemory<byte>)` | Object dispatch by header MessageId. ID-carrying messages only — `NonId` frames are rejected with `InvalidDataException`. |
 | `DeserializeExact<T>(...)` / `DeserializeExact(ReadOnlySpan<byte>)` | Strict variants — leftover bytes after the message fail with `InvalidDataException` instead of being tolerated as transport padding. |
 | `DeserializeFromReader(ref MessageBufferReader)` | Object dispatch from a reader. |
+| `Serialize<T>(T, IBufferWriter<byte>)` / `Serialize(object, IBufferWriter<byte>)` | Zero-copy sink path (3.6.0): writes into the transport's own chunks, no intermediate frame buffer. The writer commits on `Complete()`; disposing without completing discards the tail. |
+| `MessageBufferWriter.Create(IBufferWriter<byte>)` | Sink-mode writer for hand-written serializers (`IsStreaming` to detect). Frame-buffer-only members (`WrittenSpan`, `Capacity`, `GetSpan`, `Advance`, `PatchInt32`, `ToArray`, `ToPooledBuffer`) throw `NotSupportedException` in that mode. |
+| `Deserialize<T>(ReadOnlySequence<byte>)` / `Deserialize(ReadOnlySequence<byte>)` | Sequence receive: single-segment data is read in place, multi-segment is linearized once via `ArrayPool`. Treats the whole sequence as one frame. |
+| `TryDeserialize<T>(sequence, frameLength, out value, out bytesNeeded)` (+object) | Non-throwing partial read: `DeserializeStatus.NeedMoreData` when fewer than `frameLength` bytes are present, and parsing does not start. |
+| `DeserializeFromStream<T>(Stream[, frameLength])` (+object) | Reads exactly one frame; without a length it reads to EOF. A stream that ends mid-frame throws `EndOfStreamException`. |
+| `MessageStreamReader` (`TryReadFrame<T>(frameLength, out value)`) | Reusable pooled-buffer stream reader: returns `NeedMoreData` (keeping arrived bytes, exposing `BufferedBytes`/`NeededBytes`) instead of throwing while a frame is still arriving. |
 | `RegisterHasIdMessage<T>()` / `RegisterNonIdMessage<T>()` | Manual registration, including delegate overloads for hand-written serializers. |
 | `RegisterType(Type)` | Reflection-based registration for manual implementations. |
 | `RegisterAssembly(Assembly)` | Runs that assembly's generated `[ModuleInitializer]` immediately (`RuntimeHelpers.RunModuleConstructor`). Idempotent, and the startup hook for **receive-only** processes — see Exceptions/Auto-registration. |
 | `RegisterGenericConstruction<T>(classId)` / `GetGenericClassId<T>()` | Generic construction registry (manual scenarios / lookup; 0 = unregistered). Inside a `[assembly: MessageProtocolScope]` assembly the generated lookup is scope-qualified, so a construction writes the ClassId it registered and the reader compares against that same value — register it in that scope, not the default one. |
 
 Choose the **generic** path when the static type is known (fastest, no boxing); choose the **object** path only when you genuinely need runtime-type dispatch (base-typed variables, routing by wire ID).
+
+**Streaming / zero-copy (3.6.0).** The wire format has no length prefix, so the caller owns the frame length: pass it to `TryDeserialize`, `DeserializeFromStream`, or `MessageStreamReader.TryReadFrame`. `NeedMoreData` is a normal state ("not yet"), not an error — errors keep the old classification (corrupt frames `InvalidDataException`, truncated `EndOfStreamException`, empty input `ArgumentException`). The synchronous entry points are all that exists — `PipeWriter` and async APIs are out of scope. The sink writer cannot patch recorded bytes (`PatchInt32` is unavailable): use the `byte[]` path when you must back-patch a length.
 
 ## Contracts & drift detection (`MessageCatalog`)
 
@@ -221,7 +229,7 @@ Diagnostics that never throw, even on random bytes:
 
 ### Compile-time diagnostics (MSGPROT001–024)
 
-The generator reports misuse at compile time. Codes 007 and 009 are unassigned. All are errors except MSGPROT012 (warning).
+The generator reports misuse at compile time. Codes 007 and 009 are unassigned. All are errors except MSGPROT012 (warning). Since 3.6.0 the squiggle points at the thing you must change: MSGPROT005/013/018 underline the offending `[Message]` constructor argument (named `id: …` included), MSGPROT001 the type identifier, and MSGPROT002 the non-`partial` containing type; MSGPROT001/002 messages also spell out the fix.
 
 | Code | Cause | Fix |
 | ---- | ----- | --- |

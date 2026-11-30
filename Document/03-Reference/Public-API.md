@@ -206,6 +206,8 @@ hex 2A 00 00 00
 | `RegisterGenericConstruction<T>(uint classId)` | 닫힌 제네릭 구성 등록 — (MessageId, ClassId) 런타임 키로 reader 디스패치에 올리고 `GetGenericClassId` 를 발행. 생성기가 구성 캐리어의 `[ModuleInitializer]` 에서 호출하지만 수동 시작 등록도 공개 경로다 |
 | `GetGenericClassId<T>()` | 닫힌 제네릭 구성의 ClassId 조회(미등록 0). 생성된 제네릭 `Serialize` 가 헤더 뒤 3바이트를 채우기 위해, 생성된 제네릭 `Deserialize` 가 **판독한 3바이트를 그 구성의 등록 ClassId 와 대조**하기 위해 호출한다(등록된 값 && 불일치 → `InvalidDataException`; 미등록 0 은 이전 동작 유지 — KI-5 의 제네릭 사각지대). **스코프 어셈블리의 생성 코드는 `ProtocolScope.For("billing").GetGenericClassId<T>()` 로 그 스코프의 등록을 읽는다**(기본 스코프는 종전과 동일한 `MessageSerializer.GetGenericClassId<T>()`) — 기본 스코프를 읽으면 스코프에 등록된 구성인데도 ClassId 0 이 되어 쓰기는 실패하고 읽기 대조는 휴면한다 |
 | `Serialize<T>(T)` / `Serialize<T>(T, ref writer)` | 선언 타입 `T`의 제네릭 캐시 경로 — 런타임 타입 미참조 |
+| `Serialize<T>(T, IBufferWriter<byte>)` / `Serialize(object, IBufferWriter<byte>)` | sink 직접 쓰기(무복사) — [스트리밍·시퀀스 입출력](#스트리밍시퀀스-입출력-mp-f03--360) |
+| `Deserialize<T>(ReadOnlySequence<byte>)` / `TryDeserialize<T>(…)` | 세그먼트 시퀀스·부분 읽기(`NeedMoreData`) — [스트리밍·시퀀스 입출력](#스트리밍시퀀스-입출력-mp-f03--360) |
 | `Serialize(object)` / `SerializeToWriter` | 런타임 타입 dispatch — 다형성(베이스 변수 + 파생 인스턴스) |
 | `SerializePooled<T>` / `SerializePooled(object)` | ArrayPool 기반 결과 (`PooledBuffer`) |
 | `Deserialize<T>(...)` | 제네릭 역직렬화 (byte[]/Span/Memory/reader) |
@@ -221,6 +223,30 @@ hex 2A 00 00 00
 예외 계약: 등록(`RegisterHasIdMessage`·`RegisterGenericConstruction` 등)은 **캐시를 채우기 전에** 거부 조건(타입 중복·generic 플래그 오용·와이어 id 중복·HasId id 의 NonId 플래그)을 검증한다 — 거부되면 `InvalidOperationException` 이고 캐시는 오염되지 않는다(KI-11). 미등록·계약 미구현 타입의 `Serialize<T>`·`Deserialize<T>` 는 필요한 멤버를 안내하는 `InvalidOperationException` 을 던진다 — CLR 이 타입별로 영구 캐싱하는 `TypeInitializationException` 이 아니며, 등록 전에 캐시를 먼저 건드렸더라도 이후 델리게이트 등록(`RegisterHasIdMessage<T>(…)`, `RegisterNonIdMessage<T>(…)`)으로 복구된다. 리플렉션 등록 경로(`RegisterHasIdMessage<T>()`·`RegisterNonIdMessage<T>()`·`RegisterGenericConstruction<T>`)는 직렬화 델리게이트 부재를 나중 NRE 가 아니라 **등록 시점**에 같은 예외로 알린다. 백레퍼런스 판독은 컨텍스트가 복원한 인스턴스가 멤버 정적 타입과 호환되는지 검사해, 베이스 타입 멤버로 먼저 기록된 인스턴스를 파생 타입 멤버가 읽는 조합에서 블라인드 `InvalidCastException` 대신 원인과 해법을 안내하는 `InvalidDataException` 을 던진다(KI-34).
 
 진단 계약(생성기, 하위 호환 추가): `MSGPROT019` — 메시지 타입 또는 컨테이닝 타입이 `private`·`protected` 라 모듈 수준 `[ModuleInitializer]` 를 방출할 수 없음(그대로 두면 사용자가 고칠 수 없는 CS8814). `internal`·`public`·`protected internal` 은 허용. `MSGPROT021` — 컬렉션 멤버의 원소 타입이 와이어 바이트를 하나도 갖지 않음(멤버 없는 `struct`): 하한이 0 이라 길이 가드가 성립하지 않고 그 타입의 프레임이 전부 절단으로 거부되므로 생성 시 차단한다(감사 MP-ARCH-001). `MSGPROT020` — 사용자 멤버 이름이 생성 멤버(`MessageId`·`LayoutFingerprint`·`WireLayout`·`Initialize`·`Serialize`·`Deserialize`·4개 헬퍼 접두 `__WritePayload_`·`__PopulatePayload_`·`__ReadPayload_`·`__CreateInstance_`)와 시그니처까지 충돌. 일반 `__` 이름(`__version` 등)은 예약이 아니다. `ref struct` 메시지는 기존 `MSGPROT010` 사유에 추가됐다. 키워드 식별자 멤버(`@event`)는 생성 코드에서 verbatim `@` 로 방출된다. **3.4.0 추가**: `MSGPROT022` — `Dictionary`/`HashSet` 키(요소) 타입이 정렬 가능하지 않아 와이어 순서를 결정적으로 정할 수 없음([ADR-0012](../05-Decisions/ADR-0012-collection-member-types.md)); `MSGPROT023` — `[VarInt]` 가 `int`/`uint`/`long`/`ulong` 밖 멤버에 붙음([ADR-0011](../05-Decisions/ADR-0011-varint-integer-encoding.md)). 둘 다 Error 이며 생성은 발행되지 않는다. **3.5.0 추가**: `MSGPROT024` — 어셈블리 `[assembly: MessageProtocolScope("…")]` 의 id 가 비어 있거나 공백 문자열 — 그대로 두면 모듈 초기화 중 예외(타입 초기화 실패)가 되므로 생성 시 차단하고, 그 어셈블리의 등록은 기본 스코프로 폴백해 방출한다([ADR-0013](../05-Decisions/ADR-0013-multi-protocol-scopes.md)).
+
+## 스트리밍·시퀀스 입출력 (MP-F03 · 3.6.0)
+
+완결 버퍼 없이 대용량 프레임을 주고받는 **동기** 진입점. **와이어·카탈로그·지문·기존 경로 바이트 불변**이며 프레임 길이 접두사를 도입하지 않았다 — 길이는 호출자(전송 계층)가 소유한다([ADR-0014](../05-Decisions/ADR-0014-streaming-entry-points.md)).
+
+| API | 설명 |
+| --- | --- |
+| `Serialize<T>(T, IBufferWriter<byte>)` · `Serialize(object, IBufferWriter<byte>)` | sink로 직접 쓰는 직렬화. 내부 프레임 버퍼가 없고 `Write*` 가 `IBufferWriter<byte>.GetSpan` 청크에 바로 쓰며, 반환 직전 `Complete()` 가 잔여를 커밋한다(실패 시 미커밋 분은 폐기 — 부분 프레임이 sink 에 남지 않는다) |
+| `MessageBufferWriter.Create(IBufferWriter<byte>, int maxNestingDepth = 64)` | 수동 구현이 같은 경로를 쓸 때의 sink 모드 writer. `IsStreaming` 으로 판별하고 `Complete()` 로 커밋한다. 이 모드에서 `WrittenSpan`·`Capacity`·`GetSpan`·`Advance`·`PatchInt32`·`ToArray`·`ToPooledBuffer` 는 `NotSupportedException`(프레임 버퍼 전용 표면 — 빈 결과를 돌려줘 유실을 숨기지 않는다), `Complete()` 이후 쓰기도 예외 |
+| `Deserialize<T>(ReadOnlySequence<byte>)` · `Deserialize(ReadOnlySequence<byte>)` | 단일 세그먼트는 `First.Span` 을 **무복사**로 읽고, 다중 세그먼트는 `ArrayPool` 로 정확히 한 번 선형화한 뒤 반환한다. 시퀀스 전체를 한 프레임으로 간주한다(빈 시퀀스 `ArgumentException`) |
+| `TryDeserialize<T>(ReadOnlySequence<byte>, int frameLength, out T value, out long bytesNeeded)` (+object) | 프레임 길이를 아는 비예외 진입. `data.Length < frameLength` 면 **파싱을 시작하지 않고** `DeserializeStatus.NeedMoreData` 와 `bytesNeeded` 만 돌려준다. 충분하면 정확히 `frameLength` 바이트만 읽고 `Success` |
+| `DeserializeFromStream<T>(Stream)` · `DeserializeFromStream<T>(Stream, int frameLength)` (+object) | 스트림에서 프레임 하나. `frameLength` 생략 시 EOF 까지(doubleing 버퍼). 정확히 그 바이트만 읽고, 스트림이 먼저 끝나면 `EndOfStreamException`(부분 프레임은 정상 반환값이 아니다 — 부분 **도착**은 `MessageStreamReader` 가 담당) |
+| `MessageStreamReader(Stream, bool leaveOpen = false, int initialCapacity = 256)` | 풀링 버퍼를 재사용하는 프레임 리더. `TryReadFrame<T>(int frameLength, out T)` 가 부족하면 `NeedMoreData`(도착분 보존, `BufferedBytes`/`NeededBytes` 노출)를, 성공하면 프레임을 소비하고 값을 돌려준다. 부분 읽기 중 다른 길이를 넘기면 `InvalidOperationException` |
+| `DeserializeStatus` | `Success`/`NeedMoreData` — 부분 읽기를 **예외가 아닌 상태**로 표현한다 |
+
+계약: 신규 경로도 기존 진입 분류를 그대로 따른다 — 빈 입력 `ArgumentException`, 프레임 중간 EOF `EndOfStreamException`, 헤더·와이어 불법과 NonId 잔여 바이트 `InvalidDataException`. `NeedMoreData` 는 "아직"이고 나머지는 "틀렸다"다. sink 모드 writer는 `PatchInt32` 가 없으므로 길이 되돌림 패치가 필요한 호출자는 기존 `byte[]` 경로를 쓴다. `PipeWriter`·비동기 API 는 3.6.0 범위 밖(전송 계층의 비동기 표면과 함께 설계).
+
+할당 실측(`StreamingSerializationTests`): 1MB 페이로드에서 sink 경로의 스레드 할당 증가 **0바이트**, 기존 `byte[]` 경로 ≥1MB — 두 프레임의 바이트는 동일하다. 생성기는 모든 메시지에 `Serialize(T, IBufferWriter<byte>)`·`Deserialize(ReadOnlySequence<byte>)` 오버로드를 추가 방출하고, 본문은 기존 `SerializerCache<T>` 델리게이트를 호출한다(와이어 생성 로직 중복 없음).
+
+## 생성기 진단 위치·메시지 (MP-F07 · 3.6.0)
+
+진단이 고칠 곳을 직접 지목한다(공개 런타임 표면·생성 코드 바이트 불변, [Feature-Spec F18](../02-Architecture/Feature-Spec.md)). `MSGPROT005`·`MSGPROT013`·`MSGPROT018` 은 `[Message]` 의 **해당 생성자 인자**(`id: 16777216` 같은 이름 인자 포함)에, `MSGPROT001` 은 타입 식별자에, `MSGPROT002` 는 `partial` 이 아닌 **컨테이닝 타입**에 스쿼글을 놓는다(해석 실패 시에만 타입 위치로 폴백). `MSGPROT001`/`MSGPROT002` 메시지는 수정 방법을 문장으로 지시한다. 나머지 진단의 ID·위치·심각도는 불변.
+
+CodeFixProvider 는 **도입하지 않았다** — `Microsoft.CodeAnalysis.Workspaces.Common` 의존성과 IDE 전용 어셈블리 배포가 Unity 6.0(Roslyn 4.3) 의험 대비 이득보다 크다(위치·메시지 개선이 같은 목표를 의존성 0으로 달성). 생성기는 **이미 `IIncrementalGenerator`** 이므로 incremental 전환도 해당 없고 지원 SDK·Roslyn 최소 버전(`RoslynAnalyzerApiVersion` 4.3.0)은 불변이다. 카탈로그 수 정정: 릴리스 노트·문서의 "19종" 은 stale — 실제 **22종**(Shipped 16 + Unshipped 6)이며, 신규 골든 테스트가 두 파일과 descriptor 표를 대조한다.
 
 ## 죽은 API 감사 (2026-09-08)
 

@@ -182,7 +182,7 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | ------ | ------ | ------ |
 | ~~`Dictionary`·nullable 값 타입 등 멤버 타입 추가~~ | **구현됨 (3.4.0)** — `Dictionary<TKey,TValue>`·`HashSet<T>`·`T?` (F14, [ADR-0012](../05-Decisions/ADR-0012-collection-member-types.md)) | 결정적 순서(키 정렬)·개수 상한·정렬 가능 키를 계약으로 고정했다 |
 | ~~컴팩트 정수 인코딩(varint)~~ | **구현됨 (3.4.0)** — `[VarInt]` 옵트인 (F15, [ADR-0011](../05-Decisions/ADR-0011-varint-integer-encoding.md)) | 와이어 형식은 기존 바이트 불변 + 옵트인 멤버만 가변. 지문에 `:varint` 토큰 |
-| 스트리밍 I/O (`Stream`·`PipeWriter`·비동기) | 미지원 — `byte[]`/Span 완결 버퍼 동기 API 만 | API 수준 추가로 와이어 무영향. 대형 스트림 처리·파일 I/O 대응 |
+| ~~스트리밍 I/O (`Stream`·`PipeWriter`·비동기)~~ | **부분 구현됨 (3.6.0)** — `IBufferWriter<byte>` 송신·`ReadOnlySequence<byte>`·`Stream` 수신(F17, [ADR-0014](../05-Decisions/ADR-0014-streaming-entry-points.md)). `PipeWriter`·비동기는 여전히 미지원 | 와이어 불변·프레임 길이 접두사 없음(호출자 소유 프레이밍). 비동기는 전송 계층의 비동기 표면과 함께 설계해야 한다 |
 | 기존 인스턴스 역직렬화(Overwrite) | 미지원 — 항상 새 인스턴스 | API 수준 추가로 와이어 무영향. 오브젝트 풀링 서버의 역직렬화 무할당 경로 |
 
 ## Legacy 대비 재작성 변경점 (2026-08-31)
@@ -297,6 +297,43 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | 버전 | **3.5.0 (minor)** — 추가형·옵트인. 파괴적 요소 없음 → 마이그레이션 불필요 |
 
 검증: `Test/MessageProtocol.Tests/ProtocolScopeTests.cs` 17건 — 런타임 방출 어셈블리 3개가 같은 wire id(`0x207EA610`)를 각자 등록해 다른 타입으로 해석, 교차 스코프 프레임 거부(`MSGPROT102`), 타입 소유 충돌(`MSGPROT101`)+상태 불변, **다른 스코프**에서 관측하는 클레임 해제, 스코프별 카탈로그·기본 카탈로그 불변, 생성기 방출문 대조(`ProtocolScope.For(…)` vs `MessageSerializer`, 제네릭 ClassId 조회 포함), 지문 스코프 무관, `MSGPROT024`, 스코프 제네릭 구성 왕복, 같은 선언의 다른 구성 ClassId 거부(KI-5), 두 스코프가 함께 소유한 id 의 미등록 처리, 위임 표면(`SerializePooled`·`SerializeToWriter`·`DeserializeExact`·`DeserializeFromReader`), 리플렉션 등록 오버로드의 스코프 발행, 스코프를 지목하는 미등록 안내. 기존 482건 회귀 0(총 499, net8.0·net9.0 각각). 되돌림 프로브 4건(ClassId 조회·클레임 해제·다중 소유 가드·안내 문구)이 각각 해당 테스트만 실패시킨다.
+
+## F17. 스트리밍·시퀀스 기반 무복사 경로 (MP-F03 · 3.6.0)
+
+완결 버퍼(`byte[]`/`Span`/`Memory`) 없이 대용량 프레임을 주고받는 동기 진입점. **와이어·카탈로그·지문·기존 경로 바이트 불변**([ADR-0014](../05-Decisions/ADR-0014-streaming-entry-points.md)).
+
+| 항목 | 스펙 |
+| ----- | ---- |
+| 송신 표면 | `MessageSerializer.Serialize<T>(T, IBufferWriter<byte>)` · `Serialize(object, IBufferWriter<byte>)` · `MessageBufferWriter.Create(IBufferWriter<byte>, int maxNestingDepth = 64)` · `IsStreaming` · `Complete()` |
+| 송신 계약 | sink 모드 writer는 **자체 프레임 버퍼가 없다** — `Write*` 가 `IBufferWriter<byte>.GetSpan` 청크에 직접 쓴다(sink 내부 `Advance` 는 가득 찬 청크만). `Complete()` 가 잔여 청크를 커밋하고 `Dispose()` 는 미커밋 꼬리를 **폐기**한다(부분 프레임을 sink 에 남기지 않음). `Complete()` 는 멱등, 이후 쓰기는 `InvalidOperationException` |
+| sink 모드 비지원 표면 | `WrittenSpan`·`Capacity`·`GetSpan`·`Advance`·`PatchInt32`·`ToArray`·`ToPooledBuffer` → `NotSupportedException`(프레임 버퍼 전용 표면). 길이 되돌림 패치가 필요한 호출자는 기존 `byte[]` 경로를 쓴다 |
+| 수신 표면 | `Deserialize<T>(ReadOnlySequence<byte>)` · `Deserialize(ReadOnlySequence<byte>)` · `TryDeserialize<T>(seq, int frameLength, out T, out long bytesNeeded)`(+object) · `DeserializeFromStream<T>(Stream[, int frameLength])`(+object) · `MessageStreamReader(Stream, bool leaveOpen = false, int initialCapacity = 256)` |
+| 무복사 | 단일 세그먼트 시퀀스는 `First.Span` 을 그대로 읽는다. 다중 세그먼트는 `ArrayPool` 로 **정확히 한 번** 선형화 후 반환. 스트림은 정확히 `frameLength` 만큼만 `Read` |
+| 프레이밍 | **호출자 소유** — 길이 접두사 없음. `frameLength` 인자가 계약이고, 생략형(`DeserializeFromStream<T>(Stream)` = EOF 까지, `Deserialize<T>(ReadOnlySequence)` = 시퀀스 전체)은 "이미 한 프레임으로 잘려 있다"는 호출자 주장을 받는다 |
+| 부분 읽기 | `DeserializeStatus.NeedMoreData` + `bytesNeeded`/`NeededBytes` — **파싱을 시작하지 않고** 도착분을 보존한다. 예외로 흐름 제어하지 않는다 |
+| 실패 분류 | 기존 진입 분류 유지 — 빈 입력 `ArgumentException`, 프레임 중간 EOF `EndOfStreamException`, 손상·헤더 불법·NonId 잔여 `InvalidDataException`. `NeedMoreData` 는 "아직"이고 나머지는 "틀렸다" |
+| 생성기 | 모든 메시지에 `Serialize({T}, IBufferWriter<byte>)`·`Deserialize(ReadOnlySequence<byte>)` 오버를드 추가 방출. 본문은 기존 `SerializerCache<T>` 델리게이트 호출이라 와이어 생성 로직은 여전히 한 곳 |
+| 할당 실측 | 1MB 페이로드: sink 경로 **0바이트**(스레드 할당 증가), 기존 `byte[]` 경로 ≥1MB. 두 프레임 바이트 동일 |
+| 범위 밖 | `PipeWriter`·비동기(`ReadAsync`/`WriteAsync`) — 반환 타입·취소·타임아웃 계약을 전송 계층과 함께 정해야 한다 |
+| 버전 | **3.6.0 (minor)** — 순수 추가형 |
+
+검증: `Test/MessageProtocol.Tests/StreamingSerializationTests.cs` 23건 — sink/byte[] 바이트 동일, 1MB 할당 0, 단일·다중 세그먼트(세그먼트 경계 프레임 포함), `NeedMoreData`(시퀀스·스트림·`MessageStreamReader`)와 부분 도착분 보존, `frameLength` 불일치 `InvalidOperationException`, 스트림 EOF `EndOfStreamException`, NonId 잔여·잘린 프레임 `InvalidDataException`, sink 모드 `NotSupportedException` 7종, `Complete` 후 쓰기, `Dispose` 미커밋 폐기, 생성기 방출 오버로드 골든 + 그 오버로드의 실제 왕복. 되돌림 프로브: sink 송신을 `SerializePooled` + `bufferWriter.Write` 로 되돌리면 1MB 할당 테스트가 실패한다.
+
+## F18. 생성기 IDE 경험 — 진단 위치·메시지 (MP-F07 · 3.6.0)
+
+진단이 "무엇이 틀렸다"에서 "어디를 어떻게 고쳐라"로 이동한다. 공개 런타임 표면·와이어·생성 코드 불변.
+
+| 항목 | 스펙 |
+| ----- | ---- |
+| 위치 정밀화 | `MSGPROT005`(id 범위)·`MSGPROT013`(카테고리 범위)·`MSGPROT018`(인자 불일치) → `[Message]` 의 **해당 생성자 인자**(이름 인자 `id: …` 포함, 속성 위치는 은닉 못 찾을 때 플백). `MSGPROT001` 은 타입 식별자, `MSGPROT002` 는 부분이 아닌 **컨테이닝 타입**(고쳐야 할 곳)을 지목한다 |
+| 메시지 | `MSGPROT001`/`MSGPROT002` 가 수정 방법(`partial` 수정자·컨테이닝 타입 이름)을 문장으로 지시한다. 나머지 진단 메시지·ID·심각도 불변 |
+| 위치 불변 진단 | `MSGPROT003`·`004`·`006`·`010`·`011`·`014`·`015`·`016`·`017`·`019`·`020`·`021`·`022`·`023`·`024` 는 종전 위치 그대로(기존 진단 테스트 19건 골든 유지) |
+| 카탈로그 골든 | 신규 테스트가 `AnalyzerReleases.Shipped.md`+`AnalyzerReleases.Unshipped.md` 의 `Rule ID \| Category \| Severity` 행과 descriptor 표(리플렉션)를 대조한다 — "Removed Rules" 행은 살아있는 규칙으로 요구하지 않는다. **등재 수 정정: 19종이 아니라 22종**(Shipped 16 + Unshipped 6) |
+| CodeFixProvider | **미도입(검토 후 기각)** — `Microsoft.CodeAnalysis.Workspaces.Common` 의존성이 생기고 분석기 패키지에 IDE 전용 어셈블리가 추가된다. Unity 6.0 LTS(Roslyn 4.3) 에서의 로드·배포 리스크가 험억 대비 이득(퀵픽스)보다 크다. 위치·메시지 개선이 같은 목표를 의존성 0으로 달성하며, 후속 후보로 남긴다 |
+| Incremental generator | **이미 전환됨** — `MessageCodeGenerator` 는 `IIncrementalGenerator` + `ForAttributeWithMetadataName` 파이프라인이다. 전환 작업 없음 → 지원 SDK/Roslyn 최소 버전 영향 없음(현행 `RoslynAnalyzerApiVersion` 4.3.0 유지) |
+| 버전 | **3.6.0 (minor)** — 진단 위치·메시지 추가형, 생성 코드 바이트 불변 |
+
+검증: `Test/MessageProtocol.Tests/GeneratorIdeExperienceTests.cs` 8건 — MSGPROT001/002/005(위치·이름 인자)/013/018/006 의 **스쿼글 텍스트**(`Location.SourceTree` 의 span 문자열)와 수정 지시 문장, 카탈로그-릴리스 노트 대조. 기존 `GeneratorDiagnosticTests` 19건 회귀 0(Id 기반 단언이라 위치 변경과 무관). 되돌림 프로브: 위치 계산을 종전 타입 `Location` 으로 되돌리면 스쿼글 텍스트 단언 5건이 실패하고, descriptor 를 릴리스 노트에 올리지 않으면 카탈로그 테스트가 실패한다.
 
 ## 관련
 

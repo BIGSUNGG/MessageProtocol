@@ -118,6 +118,13 @@ namespace MessageProtocol.CodeGenerator.Generate
                 sb.AppendLine($@"{indent}        __writer.Dispose();");
                 sb.AppendLine($@"{indent}    }}");
                 sb.AppendLine($@"{indent}}}");
+                sb.AppendLine();
+
+                // Streaming: same emitted body, caller-owned destination (F03). Delegates so the wire logic stays in one place.
+                sb.AppendLine($@"{indent}public static void Serialize({typeMeta.DeclarationName} message, global::System.Buffers.IBufferWriter<byte> bufferWriter)");
+                sb.AppendLine($@"{indent}{{");
+                sb.AppendLine($@"{indent}    MessageSerializer.Serialize<{typeMeta.DeclarationName}>(message, bufferWriter);");
+                sb.AppendLine($@"{indent}}}");
 
                 return sb.ToString();
             }
@@ -186,6 +193,14 @@ namespace MessageProtocol.CodeGenerator.Generate
                 {
                     sb.AppendLine($@"{indent}    return Deserialize(ref __reader);");
                 }
+                sb.AppendLine($@"{indent}}}");
+                sb.AppendLine();
+
+                // Streaming: segmented frame input, same header/payload rules as the byte[] overload (F03).
+                // `new` follows the base contract because this signature is identical in a generated base (CS0108 otherwise).
+                sb.AppendLine($@"{indent}public {staticHidingModifier}static {typeMeta.DeclarationName} Deserialize(global::System.Buffers.ReadOnlySequence<byte> data)");
+                sb.AppendLine($@"{indent}{{");
+                sb.AppendLine($@"{indent}    return MessageSerializer.Deserialize<{typeMeta.DeclarationName}>(data);");
                 sb.AppendLine($@"{indent}}}");
 
                 // F02: the header rule as a shared helper, plus the populate-existing root path used by DeserializeInto.
