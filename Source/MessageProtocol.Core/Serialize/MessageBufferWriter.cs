@@ -461,9 +461,16 @@ namespace MessageProtocol.Serialize
                 return;
             }
 
+            // ASCII is the common case (identifiers, enum names, protocol keys) and its UTF-8 size is exactly the char count,
+            // so 4 + charCount is reserved instead of the 3× worst case — a text-heavy frame rents a third of the buffer it
+            // used to (MP-PERF-002). Non-ASCII keeps the worst-case bound, so GetBytes can never exceed the reservation and
+            // the wire bytes are identical either way. The scan is one cheap pass over chars (`foreach` over a string does
+            // not allocate).
             // Computes the required capacity in long — `4 + GetMaxByteCount(int)` overflows to negative for huge strings,
             // skipping the EnsureCapacity growth; GetBytes then fails with an internal ArgumentException (KI-22).
-            long required = GetStringBufferRequirement(value.Length);
+            long required = IsAscii(value)
+                ? LengthPrefixBytes + (long)value.Length
+                : GetStringBufferRequirement(value.Length);
             if (_position + required > MaxBufferLength)
             {
                 ThrowStringTooLarge(value.Length);
@@ -549,6 +556,23 @@ namespace MessageProtocol.Serialize
             _buffer[_position++] = (byte)value;
         }
 
+        /// <summary>
+        /// True when every char is a 7-bit code unit, i.e. its UTF-8 encoding is exactly one byte wide. Surrogates and
+        /// anything above U+007F take the worst-case path, so this can only ever over-reserve, never under-reserve.
+        /// </summary>
+        static bool IsAscii(string value)
+        {
+            foreach (char c in value)
+            {
+                if (c > 0x7F)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         // UTF-8 upper-bound formula (max 3 bytes per char + 3-byte preamble). Same as `Encoding.GetMaxByteCount(int)`, but
         // that method returns a negative int once `charCount * 3 + 3` overflows at ~715 million characters (Known-Issues KI-22).
         const long Utf8MaxBytesPerChar = 3;
@@ -558,7 +582,7 @@ namespace MessageProtocol.Serialize
         /// <summary>Maximum byte[] buffer length (.NET array limit) — larger payloads cannot fit in a single buffer.</summary>
         const long MaxBufferLength = 0X7FEFFFFFL;
 
-        /// <summary>Returns, as a long, the buffer bytes required by a string payload (4-byte length prefix + UTF-8 upper bound).</summary>
+        /// <summary>Returns, as a long, the buffer bytes a non-ASCII string payload may need (4-byte length prefix + UTF-8 upper bound).</summary>
         internal static long GetStringBufferRequirement(int charCount)
         {
             return LengthPrefixBytes + (Utf8MaxBytesPerChar * charCount) + Utf8PreambleBytes;

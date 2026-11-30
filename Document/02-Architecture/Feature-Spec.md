@@ -1,4 +1,4 @@
----
+﻿---
 project: DS_MessageProtocol
 type: architecture
 status: approved
@@ -65,13 +65,15 @@ updated: 2026-11-29
 
 와이어 페이로드 **멤버 순서**는 베이스 체인을 루트 쪽부터 내려온 선언 순서이며, 파생이 같은 이름으로 그림자 제거한 멤버는 **베이스의 위치를 유지한 채 파생 심볼(타입)로 기록**된다 — `TypeMetadata.GetWireMembers` 단일 구현을 이미터·그래프가 공유한다. 순서는 송수신 와이어 호환의 일부이므로 `Dictionary` 열거 같은 BCL 구현 세부에 의존하지 않는다(Known-Issues KI-4).
 
-컬렉션 길이·개수 접두사는 할당 전에 남은 버퍼와 검증한다 — 고정 크기 요소는 `길이×요소크기 ≤ Remaining` 정확 검증, 그 밖의 요소는 `개수×요소최소와이어 ≤ Remaining` 상한 검증, 초과 시 `EndOfStreamException` (손상·악성 패킷의 거대 할당 차단). 요소 최소 와이어는 `GetMinimumElementWireSize` 가 타입별로 계산한다 — 고정 프리미티브는 그 크기(`decimal` 16, `bool` 1), `string`·배열·`List`/`IList` 는 길이 접두사 4, 그래프 안 참조형은 참조 태그 1, 값 타입은 와이어 멤버 최소 크기의 합(순환 가지는 0 기여). 반드시 **하한**이어야 하며 과대 추정은 합법 프레임 거부이므로 확신 없는 타입은 1로 둔다(Known-Issues KI-48). 합이 0 인 원소 타입(와이어 멤버가 없는 구조체)은 하한이 0 이라 이 가드가 성립하지 않으므로 **생성 시 `MSGPROT021`(Error)로 거부**한다 — 0 을 1 로 올리던 종전 클램프는 그 타입의 정상 프레임을 전부 거부했다(audit MP-ARCH-001, Known-Issues KI-48 정정).
+컬렉션 길이·개수 접두사는 할당 전에 **개수 상한과 남은 버퍼 양쪽**으로 검증한다 — 상한(`MessageBufferReader.DefaultMaxCollectionLength = 1_000_000`, 리더 단위 조정)은 **모든** 컬렉션 멤버(`Dictionary`·`HashSet`·`T[]`·`List<T>`)가 `ReadCollectionLength()` 로 접두사를 읽어 초과 시 `InvalidDataException`(audit MP-SEC-002, 3.6.3 — 종전에는 dictionary/set 만 적용됐고 배열·List 는 생 `ReadInt32()` 였다). 남은 버퍼 대조는 — 고정 크기 요소는 `길이×요소크기 ≤ Remaining` 정확 검증, 그 밖의 요소는 `개수×요소최소와이어 ≤ Remaining` 상한 검증, 초과 시 `EndOfStreamException` (손상·악성 패킷의 거대 할당 차단). 요소 최소 와이어는 `GetMinimumElementWireSize` 가 타입별로 계산한다 — 고정 프리미티브는 그 크기(`decimal` 16, `bool` 1), `string`·배열·`List`/`IList` 는 길이 접두사 4, 그래프 안 참조형은 참조 태그 1, 값 타입은 와이어 멤버 최소 크기의 합(순환 가지는 0 기여). 반드시 **하한**이어야 하며 과대 추정은 합법 프레임 거부이므로 확신 없는 타입은 1로 둔다(Known-Issues KI-48). 합이 0 인 원소 타입(와이어 멤버가 없는 구조체)은 하한이 0 이라 이 가드가 성립하지 않으므로 **생성 시 `MSGPROT021`(Error)로 거부**한다 — 0 을 1 로 올리던 종전 클램프는 그 타입의 정상 프레임을 전부 거부했다(audit MP-ARCH-001, Known-Issues KI-48 정정).
 
 bool 와이어 1바이트는 0·1 만 허용한다 — 그 밖의 값은 `InvalidDataException` 거부(Known-Issues KI-46).
 
 decimal 와이어 16바이트는 재해석 전에 flags 를 검증한다 — 스케일 >28 또는 예약 비트 존재 시 `InvalidDataException` 거부 (무효 스케일의 런타임 내부 크래시 경로 차단).
 
 문자열은 엄격 UTF-8 로 인코딩·디코딩한다 — 고립 서로게이트가 있는 문자열은 쓰기에서 인코딩 예외로 거부하고, 무효 UTF-8 바이트는 읽기에서 `InvalidDataException` 으로 거부한다 (대체 문자로의 조용한 변환 없음 — 왕복 문자열 변형·와이어 손상 은폐 차단).
+
+문자열 쓰기는 **ASCII 우선 예약**을 쓴다 — 전부 ASCII(7비트)면 UTF-8 크기가 문자 수와 정확히 같으므로 `4 + charCount` 를 예약하고, 비ASCII·서로게이트가 하나라도 있으면 종전 최악 상한(`4 + 3×charCount + 3`)을 예약한다. 와이어 바이트는 두 경우 모두 동일하고(같은 접두사 + 같은 UTF-8 페이로드), 대여 버퍼·sink 청크 요청만 작아진다 (audit MP-PERF-002, 3.6.3 — ASCII 1만 자 기준 대여 용량 32 KiB→16 KiB, sink `GetSpan` 요청 30,007→10,004 바이트).
 
 문자열 길이 접두사는 int32 이며 `-1` 만 null, `0` 은 빈 문자열이다 — 그 외 음수(`-2`…`int.MinValue`)는 규약 위반이므로 읽기에서 `InvalidDataException` 으로 거부한다 (손상 프레임이 null 문자열로 조용히 복호되는 것 차단).
 
@@ -248,16 +250,16 @@ MessagePack·MemoryPack 기능 비교(2026-09-09)에서 미지원으로 확인�
 | 결정적 순서 | **계약** — dictionary 엔트리는 키 오름차순, set 요소는 오름차순. 비교자는 `string` 이면 `StringComparer.Ordinal`, 그 밖에는 `Comparer<T>.Default`. **삽입 순서에 의존하지 않는다** |
 | 정렬 불가 키 | `IComparable<T>` 미구현 타입·배열 키는 컴파일 타임 **`MSGPROT022`**(Error) |
 | 비교자 동률 | 서로 다른 두 키가 비교자 기준 동일하면 쓰기에서 `InvalidOperationException` (순서가 결정적이지 않음을 조용히 감추지 않는다) |
-| 중복 | 읽기: 중복 키는 **마지막 값 승리**(`dict[key]=value`), set 중복 요소는 `Add` 로 합쳐진다 |
+| 중복·역순 | 읽기: **거부** — 엔트리를 직전 키/요소와 같은 비교자로 비교해 `>= 0`(중복 또는 내림차순)이면 `InvalidDataException`. 쓰기가 이미 만들 수 없는 프레임이므로 조용히 덮어쓰지 않는다(audit MP-ARCH-016, 3.6.3 · ADR-0012 §2). 비용은 엔트리당 비교 1회 |
 | 지원 컨테이너 | **구체** `Dictionary<,>`·`HashSet<>`·`Nullable<T>` 만. `IDictionary<,>`·`ISet<>`·`SortedDictionary<,>`·사용자 컬렉션은 종전대로 `MSGPROT006` |
-| 개수 상한 | `MessageBufferReader.DefaultMaxCollectionLength = 1_000_000`. 새 컬렉션 경로는 `ReadCollectionLength()` 로 접두사를 읽어 **할당 전에** 초과를 `InvalidDataException` 으로 거부. 리더 단위 조정: `new MessageBufferReader(buffer, maxNestingDepth, maxCollectionLength)` · `MaxCollectionLength`. 기존 `T[]`·`List<T>` 경로는 종전 남은-버퍼 대조만 유지(**동작 불변**) |
+| 개수 상한 | `MessageBufferReader.DefaultMaxCollectionLength = 1_000_000`. **모든** 컬렉션 경로(`Dictionary`·`HashSet`·`T[]`·`List<T>`)가 `ReadCollectionLength()` 로 접두사를 읽어 **할당 전에** 초과를 `InvalidDataException` 으로 거부. 리더 단위 조정: `new MessageBufferReader(buffer, maxNestingDepth, maxCollectionLength)` · `MaxCollectionLength`. 배열·List 소급은 3.6.3 의 **의도된 동작 변경**(audit MP-SEC-002 — 상한 초과 프레임만 거부되고 정상 프레임 바이트는 불변) |
 | 남은 버퍼 대조 | `count × (키 최소 + 값 최소) > Remaining` → `EndOfStreamException`. 합이 0 이면 컴파일 타임 `MSGPROT021` |
 | 참조·널러블 키 null | 읽기에서 `InvalidDataException` (값 타입 널러블 키는 태그 `0`) |
 | 깊이 가드 | dictionary/set value 로 자기 자신을 참조하는 struct 는 기존 중첩 깊이 가드가 감싼다(200단계 사슬 → `InvalidOperationException`, 스택 오버플로 없음) |
 | 지문 | 컬렉션형 토큰 `dictionary`/`set`/`nullable`, 제네릭 인자 = dictionary `키+값`·set 요소·nullable underlying. 기존 지문 불변(이 타입들은 3.3.x 에서 MSGPROT006 이라 지문에 없었다) |
 | 버전 | **3.4.0 (minor)** — 기존에 컴파일되던 메시지의 바이트·지문이 전부 불변 |
 
-검증: `Test/MessageProtocol.Tests/CompositeMemberTests.cs` 21건 + 픽스처 `CompositeFixtures.cs`(170~179). 삽입 순서 무관 동일 바이트, 키 오름차순 바이트 단언, Ordinal 문자열 순서, null vs 빈 구분, 중복 키 마지막 승리(수제 프레임), 중복 요소 합침, 기본/가변 개수 상한, 비교자 동률 예외, `MSGPROT022`(비교 불가 키·배열 키)·`MSGPROT006`(인터페이스 멤버) 진단, 자기참조 60단계 왕복·200단계 거부.
+검증: `Test/MessageProtocol.Tests/CompositeMemberTests.cs` 32건 (메서드 기준) + 픽스처 `CompositeFixtures.cs`(170~179). 삽입 순서 무관 동일 바이트, 키 오름차순 바이트 단언, Ordinal 문자열 순서, null vs 빈 구분, **중복·역순 프레임 거부**(중복 키, 내림차순 키, Ordinal 기준 역순 문자열, 중복 요소, 내림차순 요소 — 5건)와 정상 프레임 수용(1건), 기본/가변 개수 상한(배열·List 포함 `[Theory]` 2건 + 기본 상한 초과 배열 1건), 비교자 동률 예외, `MSGPROT022`(비교 불가 키·배열 키)·`MSGPROT006`(인터페이스 멤버) 진단, 자기참조 60단계 왕복·200단계 거부, **생성 코드 되돌림 프로브**(`generated_read_code_enforces_the_ascending_contract` — 방출 텍스트에서 순서 비교를 지우면 실패).
 
 ## F15. varint 정수 인코딩 (MP-F09 · 3.4.0)
 

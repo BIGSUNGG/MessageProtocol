@@ -1,9 +1,9 @@
----
+﻿---
 project: DS_MessageProtocol
 type: adr
 status: accepted
 tags: [adr, wire-format, collections, determinism, security]
-updated: 2026-11-29
+updated: 2026-12-01
 ---
 
 # ADR 0012: 컬렉션·널러블 멤버 타입 — 결정적 순서와 개수 상한
@@ -11,6 +11,8 @@ updated: 2026-11-29
 ## Status
 
 Accepted (2026-11-29) — 구현 MP-F08, 버전 3.4.0 (minor)
+
+**Amended (2026-12-01, 3.6.3).** 감사 결과 두 결정을 뒤집었다 — 읽기의 중복 허용(§2)과 개수 상한의 범위(§4.1). 두 변경 모두 **와이어 바이트를 바꾸지 않고** 이 라이터가 만들 수 없는 프레임(중복·비오름차순·상한 초과)을 거부하는 쪽으로만 움직인다. 상한 초과 거부는 3.4.0 이전에 성공하던 큰 `T[]`·`List<T>` 프레임을 이제 거부하므로 §4.1 의 3.4.0 판단을 명시적으로 폐기한다.
 
 ## Context
 
@@ -40,7 +42,7 @@ Accepted (2026-11-29) — 구현 MP-F08, 버전 3.4.0 (minor)
 - **HashSet**: 요소를 **오름차순**으로 정렬해 기록한다.
 - 비교자는 키/요소 타입이 `string` 이면 **`StringComparer.Ordinal`**, 그 밖에는 **`Comparer<T>.Default`** 다. 문자열에 culture 비교를 쓰면 같은 데이터가 로캘에 따라 다른 바이트가 되므로(터키어 i, 정규화 차이) 문화권 독립 비교를 계약으로 고정한다. 비문자열 키는 타입 자신의 `IComparable` 을 따르므로(숫자·enum 은 문화권 독립), 사용자 struct 의 `CompareTo` 가 문화권 의존이면 피어 간 바이트 일치 책임은 그 키 타입에 있다.
 - 정렬 결과 **비교자가 같다고 판정한 서로 다른 키(또는 요소)가 있으면 쓰기에서 `InvalidOperationException`** 이다. 조용히 아무 순서나 쓰면 "결정적"이라는 계약이 거짓이 되고, 프레임이 프로세스마다 달라진다. 메시지: `Dictionary '<member>' has two keys that compare equal under the wire ordering comparer…`.
-- **읽기에서 중복 키는 마지막 값이 이긴다**(`dict[key] = value`). Set 의 중복 요소는 `Add` 로 자연히 합쳐진다. 이 규칙은 테스트로 고정했다(`duplicate_keys_on_the_wire_keep_the_last_value`, `duplicate_set_elements_collapse`).
+- **읽기에서도 순서 계약을 검증한다** (3.6.3, `MP-ARCH-016`). 각 엔트리를 직전 키/요소와 같은 비교자로 비교해 결과가 `>= 0` 이면 — 즉 **중복이거나 내림차순이면** — `InvalidDataException` 이다. 쓰기 쪽이 이미 정렬·중복 거부를 강제하므로 이런 프레임은 이 라이터가 만들 수 없고, 조용히 받아주면 dictionary 는 값이 조용히 덮이고(`dict[key]=value` 가 마지막 값 승리) set 은 요소가 사라져 **손상 프레임이 정상 데이터처럼 보인다**. 검증 비용은 엔트리당 비교 1회다. 테스트: `duplicate_dictionary_keys_are_rejected`, `descending_dictionary_keys_are_rejected`, `string_keys_must_be_ascending_in_the_ordinal_order`, `duplicate_set_elements_are_rejected`, `descending_set_elements_are_rejected`, 정상 프레임 수용 `ascending_entries_from_the_writer_still_round_trip`, 되돌림 프로브 `generated_read_code_enforces_the_ascending_contract`.
 - 키는 **정렬 가능**해야 한다: `IComparable<T>` 를 구현한 타입, 정렬 가능한 프리미티브·enum, 또는 그 널러블. 그 밖(배열, 비교 불가능한 클래스/구조체)은 컴파일 타임 **`MSGPROT022`**(Error)로 거부한다 — 런타임 예외로 미루지 않는다.
 
 ### 3. 지원 범위
@@ -51,8 +53,8 @@ Accepted (2026-11-29) — 구현 MP-F08, 버전 3.4.0 (minor)
 
 ### 4. 역직렬화 안전장치
 
-1. **개수 상한** — `MessageBufferReader.DefaultMaxCollectionLength = 1_000_000`. 새 컬렉션 경로는 `ReadCollectionLength()` 를 써서 접두사를 읽고, 초과 시 **할당 전에** `InvalidDataException` 으로 실패한다. 상한은 리더 단위로 조정 가능하다: `new MessageBufferReader(buffer, maxNestingDepth, maxCollectionLength)` / `MessageBufferReader.MaxCollectionLength`. 기본값은 "정상 메시지에는 충분하고 위조 접두사로는 터무니없이 작은" 값으로 골랐다.
-   - 기존 `T[]`·`List<T>` 경로의 동작은 **바꾸지 않았다**(남은 버퍼 대조만 유지). 개수 상한을 그쪽에도 소급하면 3.4.0 이 기존에 성공하던 큰 컬렉션 프레임을 거부하게 되어 파괴적 변경이 되기 때문이다. 새 타입은 새 표면이므로 상한을 처음부터 계약으로 못박는다.
+1. **개수 상한** — `MessageBufferReader.DefaultMaxCollectionLength = 1_000_000`. **모든** 컬렉션 멤버(`Dictionary`·`HashSet`·`T[]`·`List<T>`)가 `ReadCollectionLength()` 로 접두사를 읽고, 초과 시 **할당 전에** `InvalidDataException` 으로 실패한다. 상한은 리더 단위로 조정 가능하다: `new MessageBufferReader(buffer, maxNestingDepth, maxCollectionLength)` / `MessageBufferReader.MaxCollectionLength`. 기본값은 "정상 메시지에는 충분하고 위조 접두사로는 터무니없이 작은" 값으로 골랐다.
+   - 3.4.0 은 `T[]`·`List<T>` 를 상한 밖에 두었다("기존에 성공하던 큰 프레임을 거부하면 파괴적 변경"). 3.6.3 은 그 판단을 **폐기**한다(`MP-SEC-002`): 상한 밖 경로가 남아 있는 한 "남은 버퍼 대조" 만으로는 위조 접두사를 막을 수 없고, 상한을 낮춘 소비자(예: 1,000)는 dictionary/set 만 방어되고 배열·List 는 그대로 뚫렸다. 방어의 일관성이 프레임 호환성보다 우선이며, 100만 개를 넘는 배열/List 를 실제로 쓰는 소비자는 리더 상한을 올리면 된다(예외 메시지가 생성자 사용법을 안내한다). 회귀 테스트: `array_and_list_lengths_are_held_by_the_collection_cap`, `array_length_above_the_default_cap_throws_before_allocating`, `CollectionGuardTests` 의 세 `…_above_the_default_cap_…` 케이스.
 2. **남은 버퍼 대조** — `count × (키 최소 와이어 + 값 최소 와이어) > Remaining` 이면 `EndOfStreamException`. 최소 크기 계산은 기존 `GetMinimumElementWireSize` 를 재사용하며, dictionary/set 은 4(길이 접두사), `T?` 는 `1 + T`, `[VarInt]` 멤버는 1 로 계산한다(하한이어야 하므로).
 3. **0바이트 엔트리 거부** — 키·값(또는 요소)의 최소 와이어 합이 0 이면 위 대조가 성립하지 않으므로 컴파일 타임 `MSGPROT021`(Error).
 4. **참조·널러블 키의 null 거부** — 참조 타입 키를 읽어 `null` 이거나 값 타입 널러블 키의 태그가 `0`(`HasValue == false`)이면 `InvalidDataException`(dictionary 는 null 키를 허용하지 않는다). 이 두 경우 모두 런타임 `ArgumentNullException` 이 아니라 손상 프레임 예외로 분류한다.
@@ -77,7 +79,7 @@ Accepted (2026-11-29) — 구현 MP-F08, 버전 3.4.0 (minor)
 - **삽입 순서 보존.** `Dictionary` 는 삽입 순서를 보존하지 않는다(내부 버킷·재해시·삭제 후 재삽입). "삽입 순서" 를 계약으로 만들려면 별도 순서 목록을 와이어에 넣어야 하고, 그러면 dictionary 가 list+index 두 배 크기가 된다. 기각.
 - **정렬 없이 해시 순서로.** 런타임·프로세스마다 달라진다(문자열 해시 무작위화). 즉시 기각.
 - **`SortedDictionary` 만 지원.** 사용자가 타입을 바꿔야 한다 — 실제 요청은 `Dictionary` 였다.
-- **중복 키를 `InvalidDataException` 으로 거부.** 손상 프레임과 "마지막 값 승리" 라는 관용 규칙 중 후자를 택했다: 서버가 같은 키를 두 번 보내는 것은 흔한(그리고 합법적인) 패턴이고, 결정성 계약은 이미 쓰기 쪽에서 지켜진다. 문서·테스트로 고정.
+- ~~**중복 키를 `InvalidDataException` 으로 거부.**~~ 3.4.0 은 "마지막 값 승리" 를 택했다: 서버가 같은 키를 두 번 보내는 것은 흔한 패턴이고 결정성 계약은 쓰기에서 지켜진다고 봤다. **3.6.3 이 이 대안을 채택했다**(`MP-ARCH-016`) — 이 라이터는 중복 키를 애초에 만들 수 없으므로, 그런 프레임은 손상·제3자 생성이며 조용히 덮어쓰는 것이 오히려 데이터 손실을 감춘다. 와이어 바이트는 그대로고 수용 범위만 좁아진다.
 - **개수 상한을 메시지별 속성으로.** 상한은 신뢰 경계의 성질이지 메시지의 성질이 아니다. 리더 단위(수신 측 정책)가 맞다. 기각.
 
 ## Consequences

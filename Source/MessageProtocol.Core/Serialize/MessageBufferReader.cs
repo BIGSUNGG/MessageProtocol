@@ -20,12 +20,12 @@ namespace MessageProtocol.Serialize
         public const int DefaultMaxNestingDepth = 64;
 
         /// <summary>
-        /// Default element-count limit applied by <see cref="ReadCollectionLength"/> — the length prefix of the collection
-        /// member types added in 3.4.0 (Dictionary/HashSet). A frame can claim a huge count with a few bytes; the count is
-        /// checked against this limit before anything is allocated, so corruption fails fast instead of trying to allocate
-        /// (ADR-0012). Raise it per reader via <see cref="MessageBufferReader(ReadOnlySpan{byte}, int, int)"/> for legitimately
-        /// larger collections. The pre-3.4.0 array/List paths are bounded by the remaining-buffer check instead and do not
-        /// consult this limit.
+        /// Default element-count limit applied by <see cref="ReadCollectionLength"/> to every collection member — arrays,
+        /// <see cref="System.Collections.Generic.List{T}"/> and the 3.4.0 Dictionary/HashSet members alike. A frame can claim a
+        /// huge count with a few bytes; the count is checked against this limit before anything is allocated, so corruption
+        /// fails fast instead of trying to allocate (ADR-0012). Raise it per reader via
+        /// <see cref="MessageBufferReader(ReadOnlySpan{byte}, int, int)"/> for legitimately larger collections; a frame above the
+        /// limit always throws <see cref="System.IO.InvalidDataException"/>.
         /// </summary>
         public const int DefaultMaxCollectionLength = 1_000_000;
 
@@ -53,8 +53,8 @@ namespace MessageProtocol.Serialize
         /// <param name="buffer">The payload buffer to read.</param>
         /// <param name="maxNestingDepth">Nesting depth limit; values of 0 or less are rejected.</param>
         /// <param name="maxCollectionLength">
-        /// Element-count limit for <see cref="ReadCollectionLength"/> (Dictionary/HashSet members); values of 0 or less are
-        /// rejected. Null (-1) is always accepted, and an explicit <c>int.MaxValue</c> disables the limit.
+        /// Element-count limit for <see cref="ReadCollectionLength"/> (arrays, List and Dictionary/HashSet members); values of
+        /// 0 or less are rejected. Null (-1) is always accepted, and an explicit <c>int.MaxValue</c> disables the limit.
         /// </param>
         public MessageBufferReader(ReadOnlySpan<byte> buffer, int maxNestingDepth, int maxCollectionLength)
         {
@@ -265,9 +265,10 @@ namespace MessageProtocol.Serialize
         static readonly Encoding StrictUtf8 = Encoding.GetEncoding(65001, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
 
         /// <summary>
-        /// Reads the element count of a collection member (Dictionary/HashSet), applying the same null and negative policy as
-        /// the string and array/List length prefixes: -1 means null, any other negative value is corrupt, and a count above
-        /// <see cref="MaxCollectionLength"/> is rejected **before** anything is allocated (ADR-0012).
+        /// Reads the element count of a collection member (array, List, Dictionary, HashSet), applying the same null and
+        /// negative policy as the string length prefix: -1 means null, any other negative value is corrupt, and a count above
+        /// <see cref="MaxCollectionLength"/> is rejected **before** anything is allocated (ADR-0012). Every generated
+        /// collection read goes through this member, so the limit protects all collection shapes (MP-SEC-002).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int ReadCollectionLength()

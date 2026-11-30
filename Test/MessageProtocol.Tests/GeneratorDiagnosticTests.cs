@@ -2316,6 +2316,47 @@ public class GeneratorDiagnosticTests
     }
 
     [Fact]
+    public void MSGPROT020_header_helper_name_is_rejected_instead_of_emitting_cs0102()
+    {
+        // The emitter declares `__ReadPayloadHeader_{suffix}`, which does not start with `__ReadPayload_`; reserving the
+        // shorter prefix alone left this a CS0102 inside generated code with no diagnostic (MP-ARCH-015).
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + """
+            [Message(MessageKind.Standalone, 411)]
+            public partial class HeaderHelperNamedMessage
+            {
+                public int X { get; set; }
+                public int __ReadPayloadHeader_HeaderHelperNamedMessage { get; set; }
+            }
+            """ + Footer);
+
+        var reported = Assert.Single(diagnostics, d => d.Id == "MSGPROT020");
+        Assert.Equal(DiagnosticSeverity.Error, reported.Severity);
+        Assert.Contains("__ReadPayloadHeader_HeaderHelperNamedMessage", reported.GetMessage());
+        Assert.DoesNotContain("partial class HeaderHelperNamedMessage", generated);
+        Assert.Empty(compileErrors);
+    }
+
+    [Fact]
+    public void MSGPROT020_populate_existing_helper_name_is_rejected_instead_of_emitting_cs0102()
+    {
+        // Same gap for `__PopulatePayloadExisting_{suffix}` vs the reserved `__PopulatePayload_` (MP-ARCH-015).
+        var (diagnostics, generated, compileErrors) = RunGeneratorWithCompilation(Header + """
+            [Message(MessageKind.Standalone, 412)]
+            public partial class PopulateExistingNamedMessage
+            {
+                public int X { get; set; }
+                public int __PopulatePayloadExisting_PopulateExistingNamedMessage { get; set; }
+            }
+            """ + Footer);
+
+        var reported = Assert.Single(diagnostics, d => d.Id == "MSGPROT020");
+        Assert.Equal(DiagnosticSeverity.Error, reported.Severity);
+        Assert.Contains("__PopulatePayloadExisting_PopulateExistingNamedMessage", reported.GetMessage());
+        Assert.DoesNotContain("partial class PopulateExistingNamedMessage", generated);
+        Assert.Empty(compileErrors);
+    }
+
+    [Fact]
     public void members_that_only_resemble_generated_names_are_still_generated()
     {
         // `Initialize(int)` is a legal overload of the generated parameterless method, and a member that merely starts
@@ -2327,8 +2368,9 @@ public class GeneratorDiagnosticTests
                 public int SerializeCount { get; set; }
                 public int MessageIdValue { get; set; }
                 public void Initialize(int value) { SerializeCount = value; }
-                // Only the four emitted helper prefixes are reserved: a plain `__` name never collides, so it must keep
-                // compiling (an earlier revision reserved the whole prefix and turned this into an Error).
+                // Only the emitted helper prefixes (and the longer __ReadPayloadHeader_/__PopulatePayloadExisting_ siblings)
+                // are reserved: a plain `__` name never collides, so it must keep compiling (an earlier revision reserved
+                // every `__` name and turned this into an Error).
                 [MessageInclude] private int __version;
                 // Arity is part of a C# signature, so these are legal overloads of the generated members.
                 public void Initialize<T>() { }

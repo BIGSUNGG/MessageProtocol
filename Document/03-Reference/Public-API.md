@@ -1,4 +1,4 @@
----
+﻿---
 project: DS_MessageProtocol
 type: reference
 status: stable
@@ -22,7 +22,7 @@ updated: 2026-11-29
 
 `MessageWireFormat` 상수: `NonIdHeaderSize=1`, `IdHeaderSize=4`, `GenericIdHeaderSize=7`(제네릭 헤더 = 헤더 1바이트 + MessageId 3바이트 + 구성 ClassId 3바이트), `NullSizedPayloadLength=-1`, `DefaultStreamCapacity=256`, `NibbleMask=0x0F`, `MessageIdValueMask=0x00FFFFFF`. `MessageFlag` 니블은 `NonIdMessage`/`Standalone`/`Parent`/`Child` 외에 **`Generic`(플래그 니블 0 예약)** — 제네릭 와이어 메시지는 전용 플래그로 조립되고 `IsGenericMessage(header)` 로 판별한다. 역방향 해독(`TryReadKind`·`TryReadCategory`·`TryReadMessageId`·`TryReadClassId`·`TryReadHeader`)은 예외 없이 `bool` 을 돌려주며 [프레임 판독·덤프](#프레임-판독덤프-messageframe) 와 디스패치 라우팅이 공유한다.
 
-버퍼 I/O 계약: 위치는 forward-only — `Skip`·`Advance` 는 음수 `count` 를 `ArgumentOutOfRangeException` 으로 거부하고(되돌려 이미 소비·기록한 구간을 다시 읽거나 덮어쓰는 것 차단), 범위를 넘는 전진은 reader `EndOfStreamException` / writer `InvalidOperationException` 을 던진다. 문자열 길이 접두사는 `-1` 만 null 이고 그 외 음수는 `InvalidDataException` 으로 거부된다. 버퍼는 단일 `byte[]` 이라 페이로드 상한은 배열 상한(`0X7FEFFFFF` 바이트)이며, 이를 넘는 문자열은 `WriteString` 이 `ArgumentException` 으로 거부한다(용량 산술은 `long` — int 오버플로로 증설이 건너뛰어지지 않음). writer 증설도 `long` 산술 + 상한 clamp 라 1GB 너머에서도 **배증 여지를 유지**한다(정확 요구량 대여로 퇴보해 성장 비용이 제곱이 되지 않음 — Known-Issues KI-7), 상한을 넘는 용량 요구는 할당을 시도하지 않고 `InvalidOperationException` 으로 거부한다. `PatchInt32(offset, value)` 는 **기록된 구간**(`0 .. Length-4`) 안에서만 동작하고 밖이면 `ArgumentOutOfRangeException` — 대여 배열의 미기록 바이트(나중에 풀로 돌아감)에 쓰지 못한다.
+버퍼 I/O 계약: 위치는 forward-only — `Skip`·`Advance` 는 음수 `count` 를 `ArgumentOutOfRangeException` 으로 거부하고(되돌려 이미 소비·기록한 구간을 다시 읽거나 덮어쓰는 것 차단), 범위를 넘는 전진은 reader `EndOfStreamException` / writer `InvalidOperationException` 을 던진다. 문자열 길이 접두사는 `-1` 만 null 이고 그 외 음수는 `InvalidDataException` 으로 거부된다. 버퍼는 단일 `byte[]` 이라 페이로드 상한은 배열 상한(`0X7FEFFFFF` 바이트)이며, 이를 넘는 문자열은 `WriteString` 이 `ArgumentException` 으로 거부한다(용량 산술은 `long` — int 오버플로로 증설이 건너뛰어지지 않음). `WriteString` 은 전부 ASCII 인 문자열에서 `4 + charCount` 만 예약하고(비ASCII·서로게이트가 있으면 종전 최악 상한 `4 + 3×charCount + 3`), 예약 크기만 달라질 뿐 와이어 바이트는 동일하다(audit MP-PERF-002 · 3.6.3). writer 증설도 `long` 산술 + 상한 clamp 라 1GB 너머에서도 **배증 여지를 유지**한다(정확 요구량 대여로 퇴보해 성장 비용이 제곱이 되지 않음 — Known-Issues KI-7), 상한을 넘는 용량 요구는 할당을 시도하지 않고 `InvalidOperationException` 으로 거부한다. `PatchInt32(offset, value)` 는 **기록된 구간**(`0 .. Length-4`) 안에서만 동작하고 밖이면 `ArgumentOutOfRangeException` — 대여 배열의 미기록 바이트(나중에 풀로 돌아감)에 쓰지 못한다.
 
 중첩 깊이 계약: `MessageBufferReader` 는 중첩 객체 역직렬화 깊이를 reader 단위로 센다 — `EnterNestedObject()` 는 상한(`MaxNestingDepth`, 기본 `MessageBufferReader.DefaultMaxNestingDepth = 64`)에 도달하면 `InvalidDataException` 을 던지고(와이어 내용 불법 — 경계 `EndOfStreamException` 과 구분), `LeaveNestedObject()` 는 깊이를 1 낮춘다(0 아래로 클램프 — 짝이 맞지 않는 호출이 가드를 무력화하지 못함). 현재 깊이는 `NestingDepth` 로 관찰한다. 생성 코드(그래프 내부 중첩 객체·그래프 밖 메시지 위임)와 `MessageSerializer.DeserializeFromReader`(타입 매개변수 멤버·외부 호출자)가 재귀 지점에서 이 쌍을 호출하므로, 불신 피어가 작은 프레임에 `ReferenceKind.NewObject` 만 늘어놓아 재귀 스택을 소진시키는 것(스택 오버플로 — catch 불가, 프로세스 사망)이 차단된다. **수동 구현도 중첩 객체를 재귀로 판독할 때 같은 쌍을 호출해야 한다.** 합법적으로 깊은 객체 그래프는 `new MessageBufferReader(buffer, maxNestingDepth)` 로 상한을 올려 처리하며(0 이하 `ArgumentOutOfRangeException`), 상한은 스레드 스택 크기보다 작아야 한다.
 
@@ -80,11 +80,11 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 | ---- | ------ |
 | `ReadVarInt()` / `ReadVarUInt()` | 5번째 바이트(index 4)의 값이 `0x0F` 초과(상위 4비트 또는 계속 비트) → `InvalidDataException` |
 | `ReadVarLong()` / `ReadVarULong()` | 10번째 바이트(index 9)의 값이 `0x01` 초과(계속 비트 포함) → `InvalidDataException` |
-| `ReadCollectionLength()` | `int32` 접두사를 읽어 `-1`(null)·유효 개수를 돌려준다. 음수(≠-1) 또는 `MaxCollectionLength` 초과 → `InvalidDataException` |
+| `ReadCollectionLength()` | `int32` 접두사를 읽어 `-1`(null)·유효 개수를 돌려준다. 음수(≠-1) 또는 `MaxCollectionLength` 초과 → `InvalidDataException`. 생성 코드의 **모든** 컬렉션 읽기(`Dictionary`·`HashSet`·`T[]`·`List<T>`)가 이 메서드를 쓴다 |
 | `MessageBufferReader(span, maxNestingDepth, maxCollectionLength)` | 개수 상한을 리더 단위로 조정 (`0` 이하 → `ArgumentOutOfRangeException`) |
 | `DefaultMaxCollectionLength` / `MaxCollectionLength` | 기본 상한 `1_000_000` 과 인스턴스 상한 |
 
-개수 상한은 **할당 전에** 검사한다(위조 접두사로 거대 할당 유도 차단). 기존 `T[]`·`List<T>` 경로는 종전 남은-버퍼 대조만 유지하며 이 상한을 소급하지 않는다(기존 프레임 동작 불변).
+개수 상한은 **할당 전에** 검사하며 **모든** 컬렉션 형태에 적용된다(위조 접두사로 거대 할당 유도 차단, audit MP-SEC-002 · 3.6.3). 3.6.2 이하에서 `T[]`·`List<T>` 는 이 상한을 소급받지 않았으므로, 상한을 넘는 배열/List 프레임은 3.6.3 에서 `InvalidDataException` 으로 거부된다 — 정당하게 100만 개를 넘는 컬렉션을 쓰는 소비자는 리더 상한을 올린다.
 
 ## 계약 인터페이스
 

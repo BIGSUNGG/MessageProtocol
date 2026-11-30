@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using MessageProtocol;
 using MessageProtocol.Serialize;
 using MessageProtocol.Tests.Fixtures;
@@ -13,36 +13,42 @@ namespace MessageProtocol.Tests;
 public class CollectionGuardTests
 {
     [Fact]
-    public void fixed_size_array_length_exceeding_remaining_bytes_throws_before_allocation()
+    public void fixed_size_array_length_above_the_default_cap_throws_before_allocation()
     {
+        // MP-SEC-002: arrays read their length through ReadCollectionLength, so the cap rejects an oversized prefix before
+        // the remaining-buffer check sees it (that check is covered by the within-cap shapes test below).
         byte[] bytes = MessageSerializer.Serialize(new AllTypesMessage { Blob = new byte[] { 1, 2, 3 } });
         // Blob length prefix (3) + payload pattern
         int offset = FindPattern(bytes, new byte[] { 3, 0, 0, 0, 1, 2, 3 });
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), int.MaxValue);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), MessageBufferReader.DefaultMaxCollectionLength + 1);
 
-        Assert.Throws<EndOfStreamException>(() => MessageSerializer.Deserialize<AllTypesMessage>(bytes));
+        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<AllTypesMessage>(bytes));
+        Assert.Contains("exceeds the maximum of 1000000", ex.Message);
     }
 
     [Fact]
-    public void fixed_size_list_count_exceeding_remaining_bytes_throws_before_allocation()
+    public void fixed_size_list_count_above_the_default_cap_throws_before_allocation()
     {
+        // MP-SEC-002: List<byte-count> takes the same path, so the cap applies to the List read as well.
         byte[] bytes = MessageSerializer.Serialize(new AllTypesMessage { Samples = new List<double> { 1.5, 2.5 } });
         // count (2) + little-endian bytes of first element 1.5
         int offset = FindPattern(bytes, new byte[] { 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xF8, 0x3F });
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), int.MaxValue);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), MessageBufferReader.DefaultMaxCollectionLength + 1);
 
-        Assert.Throws<EndOfStreamException>(() => MessageSerializer.Deserialize<AllTypesMessage>(bytes));
+        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<AllTypesMessage>(bytes));
+        Assert.Contains("exceeds the maximum of 1000000", ex.Message);
     }
 
     [Fact]
-    public void variable_size_array_count_exceeding_remaining_bytes_throws_before_allocation()
+    public void variable_size_array_count_above_the_default_cap_throws_before_allocation()
     {
         byte[] bytes = MessageSerializer.Serialize(new AllTypesMessage { Tags = new[] { "a" } });
         // count (1) + string "a" pattern (length 1 + 0x61)
         int offset = FindPattern(bytes, new byte[] { 1, 0, 0, 0, 1, 0, 0, 0, (byte)'a' });
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), int.MaxValue);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), MessageBufferReader.DefaultMaxCollectionLength + 1);
 
-        Assert.Throws<EndOfStreamException>(() => MessageSerializer.Deserialize<AllTypesMessage>(bytes));
+        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<AllTypesMessage>(bytes));
+        Assert.Contains("exceeds the maximum of 1000000", ex.Message);
     }
 
     [Fact]
