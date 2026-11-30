@@ -9,7 +9,8 @@ namespace MessageProtocol.CodeGenerator
         public static readonly DiagnosticDescriptor MustBePartial = new(
             id: "MSGPROT001",
             title: "Message type must be partial",
-            messageFormat: "The message type '{0}' must be partial",
+            messageFormat: "The message type '{0}' must be partial — add the 'partial' modifier to the declaration so the generator can emit the serialization contract into it",
+
             category: Category,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
@@ -17,7 +18,8 @@ namespace MessageProtocol.CodeGenerator
         public static readonly DiagnosticDescriptor NestedContainingTypesMustBePartial = new(
             id: "MSGPROT002",
             title: "Nested message type's containing type(s) must be partial",
-            messageFormat: "The message type '{0}' containing type(s) must be partial",
+            messageFormat: "The message type '{0}' is nested inside '{1}', which is not partial. Every containing type of a nested message must be partial so the generated declaration can merge into the same type",
+
             category: Category,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);

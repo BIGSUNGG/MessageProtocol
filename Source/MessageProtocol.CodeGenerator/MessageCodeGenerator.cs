@@ -114,6 +114,7 @@ namespace MessageProtocol.CodeGenerator
         {
             var location = typeSymbol.Locations.FirstOrDefault() ?? Location.None;
             var attributeReferences = cachedReferences ?? new AttributeReferences(compilation);
+            var cancellationToken = context.CancellationToken;
 
             // Construction declarations: a type carrying [GenericMessage(typeof(construction), ClassId)]
             // emits a registration class, with no declaration/carrier distinction.
@@ -140,7 +141,12 @@ namespace MessageProtocol.CodeGenerator
 
             if (typeSymbol.ContainingType != null && !IsNestedContainingTypesPartial(typeSymbol))
             {
-                context.ReportDiagnostic(Diagnostic.Create(DiagnosticDescriptors.NestedContainingTypesMustBePartial, location, typeSymbol.Name));
+                var (containingTypeLocation, containingTypeName) = DiagnosticLocations.ForContainingTypeRequiringPartial(typeSymbol, location);
+                context.ReportDiagnostic(Diagnostic.Create(
+                    DiagnosticDescriptors.NestedContainingTypesMustBePartial,
+                    containingTypeLocation,
+                    typeSymbol.Name,
+                    containingTypeName));
                 return;
             }
 
@@ -148,7 +154,7 @@ namespace MessageProtocol.CodeGenerator
             {
                 context.ReportDiagnostic(Diagnostic.Create(
                     DiagnosticDescriptors.MessageAttributeValueOutOfRange,
-                    location,
+                    DiagnosticLocations.ForMessageIdArgument(typeSymbol, attributeReferences, cancellationToken),
                     typeSymbol.Name,
                     invalidAttributeName,
                     invalidAttributeValue));
@@ -162,7 +168,7 @@ namespace MessageProtocol.CodeGenerator
                 // registration conflict, and the error message does not point at the cause (KI-8).
                 context.ReportDiagnostic(Diagnostic.Create(
                     DiagnosticDescriptors.MessageCategoryOutOfRange,
-                    location,
+                    DiagnosticLocations.ForMessageCategoryArgument(typeSymbol, attributeReferences, cancellationToken),
                     typeSymbol.Name,
                     invalidCategoryValue));
                 return;
@@ -172,7 +178,7 @@ namespace MessageProtocol.CodeGenerator
             {
                 context.ReportDiagnostic(Diagnostic.Create(
                     DiagnosticDescriptors.MessageArgumentMismatch,
-                    location,
+                    DiagnosticLocations.ForMessageAttribute(typeSymbol, attributeReferences, cancellationToken),
                     typeSymbol.Name,
                     argumentMismatch));
                 return;
