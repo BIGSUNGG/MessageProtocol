@@ -8,7 +8,7 @@ updated: 2026-11-30
 
 # Packages
 
-버전 3.6.1 (재작성 버전. 패키지 아이디는 v1과 동일).
+버전 3.6.2 (재작성 버전. 패키지 아이디는 v1과 동일).
 
 | NuGet 패키지 | 프로젝트 경로 | TFM | 설명 |
 | -------------- | --------------- | ----- | ------ |
@@ -52,7 +52,7 @@ flowchart LR
 
 ## 버전·빌드 구성
 
-- 패키지 Version은 `Source/Directory.Build.props`에서 중앙 관리 (현재 `3.6.1`).
+- 패키지 Version은 `Source/Directory.Build.props`에서 중앙 관리 (현재 `3.6.2`).
 - 루트 `Directory.Build.props` → 기본 `IsPackable=false` (Test·Sandbox 등), `**/generated-out/**` 컴파일 제외 가드.
 - 솔루션 수준 `dotnet build -t:Rebuild` 는 같은 이유로 **CS0006**(소비자 `CSC` 가 `MessageProtocol.CodeGenerator.dll` 을 못 찾음)을 낸다 — 코드 결함이 아니라 분석기 참조 DLL 을 Clean 이 먼저 지우는 도구 체인 경쟁(2026-11-30 재현: 무변경 `22b594e` 워크트리에서도 동일 오류). **비증분 게이트는 의존 순서 프로젝트별 `-t:Rebuild`**(CodeGenerator → Core → MessageProtocol → NetStandardFixtures → Tests → Benchmarks → Sandbox)로 돌리고, 솔루션 빌드는 증분으로 돌려 경고 0·오류 0 을 확인한다.
 - 팩 검증: `dotnet pack MessageProtocol.sln -c Release -o artifacts/packages`.

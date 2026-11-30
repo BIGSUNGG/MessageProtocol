@@ -36,7 +36,11 @@ jobs:
       # 게이트: 태그가 테스트에 실패하는 트리를 가리키면 패키지가 나가지 않아야 한다 —
       # 로컬 게이트는 절차 준수를 보장하지만 파이프라인 자체도 스스로 검증해야 한다(2026-09-08).
       - name: Run unit tests (Release, both TFMs)
-        run: dotnet test MessageProtocol.sln -c Release --no-build
+        # normal verbosity prints the skip reason, so a missing fixture artifact
+        # cannot be silent in the log.
+        run: >-
+          dotnet test MessageProtocol.sln -c Release --no-build
+          --logger "console;verbosity=normal"
 
       - name: Run acceptance scenarios (Sandbox)
         run: dotnet run --project Sandbox/MessageProtocol.Sandbox -c Release

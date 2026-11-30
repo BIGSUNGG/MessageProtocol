@@ -51,7 +51,7 @@ Packages/com.ds.messageprotocol/
 ```json
 {
   "name": "com.ds.messageprotocol",
-  "version": "3.6.1",
+  "version": "3.6.2",
   "displayName": "DS MessageProtocol",
   "description": "Compile-time binary message serialization (runtime + source generator).",
   "unity": "6000.0",

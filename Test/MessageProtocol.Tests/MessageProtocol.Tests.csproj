@@ -37,10 +37,15 @@
     <ProjectReference Include="..\MessageProtocol.ContractSnapshot\MessageProtocol.ContractSnapshot.csproj" />
     <!-- Unity 링커 산출물(link.xml) 생성·정적 검증 도구 — 테스트가 같은 스키마·전수 포함 규칙을 고정한다 (MP-F04) -->
     <ProjectReference Include="..\MessageProtocol.UnityLink\MessageProtocol.UnityLink.csproj" />
-    <!-- 의존성 누락 소비자(Assembly-CSharp.dll + UnityEngine 참조) 통합 픽스처 — 빌드만 하고 산출물은 아래에서 직접 복사 -->
+    <!-- Dependency-missing consumer fixture (Assembly-CSharp.dll + UnityEngine reference): build only, the
+         artifact is copied below. MSBuild strips the Configuration global property from ProjectReference
+         builds, so without SetConfiguration a clean tree builds the fixture as Debug and the Release copy
+         below finds nothing. -->
     <ProjectReference Include="..\MessageProtocol.UnityConsumerFixture\MessageProtocol.UnityConsumerFixture.csproj"
                       ReferenceOutputAssembly="false"
-                      Private="false" />
+                      Private="false">
+      <SetConfiguration>Configuration=$(Configuration)</SetConfiguration>
+    </ProjectReference>
   </ItemGroup>
 
   <ItemGroup>
@@ -51,6 +56,12 @@
   </ItemGroup>
 
   <Target Name="CopyUnityConsumerFixture" AfterTargets="Build" Condition="'$(TargetFramework)' != ''">
+    <!-- CI failed with MSB3030 on a clean tree: the fixture was only built into bin/Debug while this target
+         copies from bin/$(Configuration). Build it explicitly with the caller's configuration first. -->
+    <MSBuild Projects="..\MessageProtocol.UnityConsumerFixture\MessageProtocol.UnityConsumerFixture.csproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration)"
+             RemoveProperties="TargetFramework" />
     <!-- Only Assembly-CSharp.dll: UnityEngine.CoreModule.dll must stay absent so the test proves fail-closed behavior. -->
     <ItemGroup>
       <UnityConsumerFixture Include="..\MessageProtocol.UnityConsumerFixture\bin\$(Configuration)\netstandard2.1\Assembly-CSharp.dll" />

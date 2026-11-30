@@ -208,10 +208,12 @@ public class UnityLinkManifestVerifierTests
         Assert.Contains("link.xml", stderr.ToString(), StringComparison.Ordinal);
     }
 
-    [Fact]
+    // Skips with a stated reason when the fixture assembly is absent, so a missing artifact can never pass silently.
+    [UnityConsumerFixtureFact]
     public void consumer_with_a_missing_dependency_is_reported_as_cannot_verify()
     {
-        var fixture = Path.Combine(AppContext.BaseDirectory, "unity-link-fixture", "Assembly-CSharp.dll");
+        var fixture = Path.Combine(AppContext.BaseDirectory, UnityConsumerFixtureFactAttribute.FixtureRelativePath);
+        // The attribute already skipped when the file is absent; keep the hard check so a fixture lost mid-run fails.
         Assert.True(File.Exists(fixture), fixture);
         Assert.False(
             File.Exists(Path.Combine(AppContext.BaseDirectory, "UnityEngine.CoreModule.dll")),

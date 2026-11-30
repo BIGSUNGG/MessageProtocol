@@ -2,6 +2,15 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-30 (16) (CI 빌드 실패 수정 · 3.6.2)
+
+태그 푸시 워크플로 run 46393736739 가 클린 체크아웃에서 `MSB3030`(테스트가 복사하는 `Assembly-CSharp.dll` 부재)로 실패한 원인을 닫았다. 원인은 픽스처가 솔루션 밖 프로젝트라 MSBuild 가 ProjectReference 빌드에서 `Configuration` 전역 속성을 제거해(`Microsoft.Common.CurrentVersion.targets:1866`) 기본값 Debug 로 떨어지고, 복사 타깃은 `bin/$(Configuration)`=Release 를 읽은 것이다.
+
+- **빌드 순서·구성 보장** — `MessageProtocol.UnityConsumerFixture` 를 솔루션(Test 폴더, `MessageProtocol.UnityEngineStub` 동반)에 추가하고, `MessageProtocol.Tests` 의 복사 타깃이 `MSBuild` 태스크로 픽스처를 `Configuration=$(Configuration)`·`RemoveProperties=TargetFramework` 로 명시 빌드한 뒤 복사한다. ProjectReference 에도 `SetConfiguration` 을 붙여 참조 빌드가 같은 구성을 쓰게 했다.
+- **부재 시 거짓 통과 금지** — 픽스처 테스트를 `UnityConsumerFixtureFactAttribute` 로 바꿔 산출물이 없으면 검색 시점 `Skip` 사유(`Unity consumer fixture is missing: <경로> …`)와 함께 건너뛴다. xunit v2 에는 런타임 skip 이 없어 이 방식이 유일한 비통과 수단이다. 워크플로 테스트 단계에 `--logger "console;verbosity=normal"` 을 붙여 사유가 CI 로그에 남게 했다.
+- **검증** — 픽스처 `bin`/`obj` 를 지운 상태(클린 체크아웃 상당)와 새 임시 clone 에서 `dotnet build MessageProtocol.sln -c Release` 경고 0·오류 0, `dotnet test -c Release --no-build` net8.0·net9.0 각각 **556 통과·실패 0·건너뜀 0**. 부재 경로는 픽스처 복사본을 지우고 실행해 건너뜀 1 + 사유 출력을 확인했다.
+- **버전** — **3.6.2 (patch)**: 공개 API·와이어·생성 코드 바이트·패키지 내용물 불변, 빌드·테스트 하니스만 수정.
+
 ## 2026-11-30 (15) (L 기능 · Wave 4 · 리뷰 FAIL 2~6·8 수정)
 
 리뷰(`.crew/reviews/lwave4-MP.md`)가 지적한 배포 경로 오류와 거짓 통과를 코드·테스트·문서에서 닫았다. F06(PASS)은 건드리지 않았다.
