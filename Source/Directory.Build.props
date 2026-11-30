@@ -1,11 +1,11 @@
-<Project>
+﻿<Project>
   <PropertyGroup>
     <IsPackable>true</IsPackable>
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>3.6.2</Version>
+    <Version>3.6.3</Version>
     <Authors>BIGSUNGG</Authors>
     <RepositoryUrl>https://github.com/BIGSUNGG/DS_MessageProtocol</RepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>

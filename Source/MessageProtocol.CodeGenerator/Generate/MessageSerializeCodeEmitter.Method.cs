@@ -145,8 +145,9 @@ namespace MessageProtocol.CodeGenerator.Generate
 
                 // Header validation is emitted as its own helper so Deserialize and the reuse path (DeserializeInto) run
                 // the identical rule: a rejected header must never reach an existing instance's members (F02).
-                // Both names sit under the already-reserved __ReadPayload_/__PopulatePayload_ prefixes, so the generated
-                // member-name collision checks (GeneratedMemberNameCollisions) cover them unchanged.
+                // Both names are reserved prefixes in GeneratedMemberNameCollisions (`__ReadPayloadHeader_` and
+                // `__PopulatePayloadExisting_` are listed separately from their shorter siblings, which they do not
+                // start with — MP-ARCH-015), so a user member of either name is MSGPROT020, not CS0102.
                 string headerMethodName = $"__ReadPayloadHeader_{rootModel.HelperSuffix}";
                 string populateExistingMethodName = $"__PopulatePayloadExisting_{rootModel.HelperSuffix}";
 

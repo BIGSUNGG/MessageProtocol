@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Runtime.Versioning;
 using MessageProtocol.NetStandardFixtures;
 using MessageProtocol.Serialize;
@@ -119,7 +119,9 @@ public class NetStandardFallbackTests
         byte[] bytes = MessageSerializer.Serialize(new FallbackCollections { Bulk = new List<int> { 1, 2, 3 } });
 
         int offset = FindPattern(bytes, new byte[] { 3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0 });
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), int.MaxValue);
+        // Stays below MessageBufferReader.DefaultMaxCollectionLength on purpose: above it the cap (MP-SEC-002) rejects the
+        // prefix first, so this value keeps the assertion aimed at the KI-17 remaining-buffer guard itself.
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), 999_999);
 
         Assert.Throws<EndOfStreamException>(() => MessageSerializer.Deserialize<FallbackCollections>(bytes));
     }

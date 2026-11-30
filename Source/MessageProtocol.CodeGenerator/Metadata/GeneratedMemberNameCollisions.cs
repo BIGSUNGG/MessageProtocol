@@ -12,8 +12,9 @@ namespace MessageProtocol.CodeGenerator.Metadata
     /// <remarks>
     /// The reserved set mirrors what the emitter actually declares (<c>Generate/MessageSerializeCodeEmitter.Define.cs</c>
     /// and <c>…Method.cs</c>): <c>MessageId</c>, <c>LayoutFingerprint</c>, <c>WireLayout</c>, <c>Initialize</c> (only
-    /// when a module initializer is emitted), <c>Serialize</c>/<c>Deserialize</c>, and the <c>__WritePayload_…</c>/
-    /// <c>__PopulatePayload_…</c>/<c>__ReadPayload_…</c>/<c>__CreateInstance_…</c> helpers. <c>WireLayout</c> is new in
+    /// when a module initializer is emitted), <c>Serialize</c>/<c>Deserialize</c>, and the payload helpers
+    /// <c>__WritePayload_…</c>, <c>__PopulatePayload_…</c>, <c>__PopulatePayloadExisting_…</c>, <c>__ReadPayloadHeader_…</c>,
+    /// <c>__ReadPayload_…</c> and <c>__CreateInstance_…</c>. <c>WireLayout</c> is new in
     /// 3.4.0, so a user member of that name compiled in 3.3.x — a source-compat break recorded in ADR-0011.
     /// <c>Serialize</c>/<c>Deserialize</c> are only rejected when the user signature duplicates a generated overload,
     /// because any other shape is a legal overload.
@@ -28,14 +29,22 @@ namespace MessageProtocol.CodeGenerator.Metadata
         public const string DeserializeName = "Deserialize";
 
         /// <summary>
-        /// The four exact payload-helper prefixes the emitter produces. Reserving only these keeps source compatibility:
+        /// The exact payload-helper prefixes the emitter produces. Reserving only these keeps source compatibility:
         /// an unrelated user member such as <c>__version</c> never collides with generated code, so rejecting every
         /// <c>__</c>-prefixed name would break declarations that compiled before (review round 2 on the hardening diff).
         /// </summary>
+        /// <remarks>
+        /// Every emitted helper name starts with one of these prefixes, and a longer variant does not start with its
+        /// shorter sibling: <c>__ReadPayloadHeader_X</c> is not a <c>__ReadPayload_</c> name and
+        /// <c>__PopulatePayloadExisting_X</c> is not a <c>__PopulatePayload_</c> name, so both are listed explicitly
+        /// (MP-ARCH-015).
+        /// </remarks>
         public static readonly string[] HelperPrefixes =
         {
             "__WritePayload_",
+            "__PopulatePayloadExisting_",
             "__PopulatePayload_",
+            "__ReadPayloadHeader_",
             "__ReadPayload_",
             "__CreateInstance_",
         };
@@ -78,7 +87,7 @@ namespace MessageProtocol.CodeGenerator.Metadata
 
                 string name = member.Name;
 
-                // The four emitted helper *prefixes* are reserved as a namespace (not matched against the exact helper
+                // The emitted helper *prefixes* are reserved as a namespace (not matched against the exact helper
                 // names of this graph): the per-type suffix depends on the reachable types, so an exact comparison would
                 // either miss real collisions or require replicating the graph. A plain `__` name is not reserved, which
                 // keeps user members such as `__version` compiling.

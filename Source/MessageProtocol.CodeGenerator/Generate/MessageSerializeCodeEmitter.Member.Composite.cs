@@ -1,4 +1,4 @@
-using MessageProtocol.CodeGenerator.Graph;
+﻿using MessageProtocol.CodeGenerator.Graph;
 using MessageProtocol.CodeGenerator.Metadata;
 using Microsoft.CodeAnalysis;
 
@@ -165,6 +165,7 @@ namespace MessageProtocol.CodeGenerator.Generate
             {
                 string keyTypeName = GetTypeDisplayName(keyType);
                 string valueTypeName = GetTypeDisplayName(valueType);
+                string comparerExpression = GetOrderComparerExpression(keyType);
                 int minimumEntrySize = GetMinimumElementWireSize(keyType, graph) + GetMinimumElementWireSize(valueType, graph);
                 if (minimumEntrySize == 0)
                 {
@@ -176,6 +177,14 @@ namespace MessageProtocol.CodeGenerator.Generate
 
                 int uid = state.NextUniqueId();
                 string keyNullCheck = GetDictionaryKeyNullCheck(keyType, uid, indent + "            ");
+                // The writer sorts keys ascending and rejects comparer ties, so the wire order is a contract the reader can
+                // verify without knowing the frame's producer (ADR-0012, MP-ARCH-016). One compare per entry; the check
+                // rejects both a duplicate key (Compare == 0, which used to silently keep the last value) and a
+                // non-ascending entry (Compare > 0) before anything is inserted.
+                string keyOrderCheck =
+                    $@"{indent}            if (__i{uid} > 0 && __cmp{uid}.Compare(__prevKey{uid}, __key{uid}) >= 0) throw new System.IO.InvalidDataException(""Dictionary keys are not in strictly ascending wire order. Duplicate or out-of-order keys cannot come from this writer, so the payload is corrupt or was not produced by MessageProtocol (ADR-0012)."");
+{indent}            __prevKey{uid} = __key{uid};
+";
                 return $@"{indent}{{
 {indent}    int __c{uid} = reader.ReadCollectionLength();
 {indent}    if (__c{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
@@ -186,11 +195,13 @@ namespace MessageProtocol.CodeGenerator.Generate
 {indent}    {{
 {indent}        if ((long)__c{uid} * {minimumEntrySize} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
 {indent}        var __dict{uid} = new System.Collections.Generic.Dictionary<{keyTypeName}, {valueTypeName}>(__c{uid});
+{indent}        var __cmp{uid} = {comparerExpression};
+{indent}        {keyTypeName} __prevKey{uid} = default({keyTypeName});
 {indent}        for (int __i{uid} = 0; __i{uid} < __c{uid}; __i{uid}++)
 {indent}        {{
 {indent}            {keyTypeName} __key{uid} = default({keyTypeName});
 {EmitDeserializeValue(keyType, $"__key{uid}", indent + "            ", graph, state, diagnosticLocation, memberDisplayName)}{keyNullCheck}{indent}            {valueTypeName} __value{uid} = default({valueTypeName});
-{EmitDeserializeValue(valueType, $"__value{uid}", indent + "            ", graph, state, diagnosticLocation, memberDisplayName)}{indent}            __dict{uid}[__key{uid}] = __value{uid};
+{EmitDeserializeValue(valueType, $"__value{uid}", indent + "            ", graph, state, diagnosticLocation, memberDisplayName)}{keyOrderCheck}{indent}            __dict{uid}[__key{uid}] = __value{uid};
 {indent}        }}
 {indent}        {targetExpression} = __dict{uid};
 {indent}    }}
@@ -267,6 +278,16 @@ namespace MessageProtocol.CodeGenerator.Generate
                 }
 
                 int uid = state.NextUniqueId();
+
+                // The writer sorts elements ascending and rejects comparer ties, so the reader verifies the same contract
+                // (ADR-0012, MP-ARCH-016): a duplicate element used to collapse silently through Add, an out-of-order
+                // element is equally impossible from this writer.
+                string elementOrderCheck =
+                    $@"{indent}            if (__i{uid} > 0 && __cmp{uid}.Compare(__prevItem{uid}, __item{uid}) >= 0) throw new System.IO.InvalidDataException(""Set elements are not in strictly ascending wire order. Duplicate or out-of-order elements cannot come from this writer, so the payload is corrupt or was not produced by MessageProtocol (ADR-0012)."");
+{indent}            __prevItem{uid} = __item{uid};
+";
+                string elementComparerExpression = GetOrderComparerExpression(elementType);
+
                 return $@"{indent}{{
 {indent}    int __c{uid} = reader.ReadCollectionLength();
 {indent}    if (__c{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
@@ -277,10 +298,12 @@ namespace MessageProtocol.CodeGenerator.Generate
 {indent}    {{
 {indent}        if ((long)__c{uid} * {minimumElementSize} > reader.Remaining) throw new System.IO.EndOfStreamException(""Collection length prefix exceeds the remaining buffer."");
 {indent}        var __set{uid} = new System.Collections.Generic.HashSet<{elementTypeName}>(__c{uid});
+{indent}        var __cmp{uid} = {elementComparerExpression};
+{indent}        {elementTypeName} __prevItem{uid} = default({elementTypeName});
 {indent}        for (int __i{uid} = 0; __i{uid} < __c{uid}; __i{uid}++)
 {indent}        {{
 {indent}            {elementTypeName} __item{uid} = default({elementTypeName});
-{EmitDeserializeValue(elementType, $"__item{uid}", indent + "            ", graph, state, diagnosticLocation, memberDisplayName)}{indent}            __set{uid}.Add(__item{uid});
+{EmitDeserializeValue(elementType, $"__item{uid}", indent + "            ", graph, state, diagnosticLocation, memberDisplayName)}{elementOrderCheck}{indent}            __set{uid}.Add(__item{uid});
 {indent}        }}
 {indent}        {targetExpression} = __set{uid};
 {indent}    }}

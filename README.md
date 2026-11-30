@@ -1,4 +1,4 @@
-# DS_MessageProtocol
+﻿# DS_MessageProtocol
 
 A source-generated binary message serialization library for .NET, built for game servers and other allocation-sensitive applications. Declare message types with attributes; a Roslyn source generator emits `Serialize` / `Deserialize` implementations at compile time, and the runtime `MessageSerializer` provides registration, dispatch, and pooled-buffer hot paths.
 
@@ -210,8 +210,8 @@ public partial class Snapshot
 ```
 
 - **Container order is a contract, not an implementation detail.** Dictionary entries and set elements are written in ascending key/element order (`StringComparer.Ordinal` for strings, `Comparer<T>.Default` otherwise), so the same data produces the same bytes on every machine and runtime version. Two distinct keys that compare equal under that comparer make serialization throw rather than silently emit an arbitrary order.
-- **Wire**: dictionary/set = `int32` count (`-1` for null) plus entries; `T?` = one tag byte (`0` null, `1` value) plus the value. Duplicate keys in an incoming frame keep the **last** value; set duplicates collapse.
-- **Untrusted input**: collection counts are checked against `MessageBufferReader.DefaultMaxCollectionLength` (1,000,000) **before** allocating — raise it per reader with `new MessageBufferReader(buffer, maxNestingDepth, maxCollectionLength)`. (Arrays and `List<T>` keep their older remaining-bytes check so existing frames behave exactly as before.)
+- **Wire**: dictionary/set = `int32` count (`-1` for null) plus entries; `T?` = one tag byte (`0` null, `1` value) plus the value. The reader **enforces** the ordering contract: duplicate or out-of-ascending-order entries are rejected with `InvalidDataException` instead of silently overwriting a value or dropping a duplicate element, because this writer can never produce such a frame.
+- **Untrusted input**: collection counts — dictionaries, sets, arrays and `List<T>` alike — are checked against `MessageBufferReader.DefaultMaxCollectionLength` (1,000,000) **before** allocating. A collection legitimately larger than that must raise the reader's limit: `new MessageBufferReader(buffer, maxNestingDepth, maxCollectionLength)`.
 - **`[VarInt]`** writes `int`/`uint`/`long`/`ulong` as base-128 (`-1` → one byte, `300` → two), signed values ZigZag-encoded. It is opt-in per member and the default stays fixed-width, so no existing frame or fingerprint changes; opting in does change the layout fingerprint, and the encoding is visible as `:varint` in `MessageCatalog.GetWireLayout`.
 
 ### Compile-time code generation

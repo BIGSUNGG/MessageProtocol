@@ -1,4 +1,4 @@
----
+﻿---
 project: DS_MessageProtocol
 type: guide
 status: stable
@@ -51,7 +51,7 @@ Packages/com.ds.messageprotocol/
 ```json
 {
   "name": "com.ds.messageprotocol",
-  "version": "3.6.2",
+  "version": "3.6.3",
   "displayName": "DS MessageProtocol",
   "description": "Compile-time binary message serialization (runtime + source generator).",
   "unity": "6000.0",

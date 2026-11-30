@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using MessageProtocol;
 using MessageProtocol.Serialize;
 using MessageProtocol.Tests.Fixtures;
@@ -130,18 +130,58 @@ public class CompositeMemberTests
     }
 
     [Fact]
-    public void duplicate_keys_on_the_wire_keep_the_last_value()
+    public void duplicate_dictionary_keys_are_rejected()
     {
+        // ADR-0012: the writer sorts keys ascending and rejects comparer ties, so a repeated key cannot come from this
+        // writer. The reader used to apply the last value silently; it now rejects the frame (MP-ARCH-016).
         byte[] frame = DictionaryFrame((7, 100), (7, 200));
 
-        var rt = MessageSerializer.Deserialize<DictionaryOnlyMessage>(frame);
-
-        Assert.Single(rt.Map!);
-        Assert.Equal(200, rt.Map![7]);
+        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<DictionaryOnlyMessage>(frame));
+        Assert.Contains("strictly ascending", ex.Message);
     }
 
     [Fact]
-    public void duplicate_set_elements_collapse()
+    public void descending_dictionary_keys_are_rejected()
+    {
+        // Same contract from the other direction: descending entries used to decode and reorder silently.
+        byte[] frame = DictionaryFrame((7, 100), (6, 200));
+
+        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<DictionaryOnlyMessage>(frame));
+        Assert.Contains("strictly ascending", ex.Message);
+    }
+
+    [Fact]
+    public void string_keys_must_be_ascending_in_the_ordinal_order()
+    {
+        // The wire order is StringComparer.Ordinal, so "b","a" is rejected while "B","a" is ascending (every uppercase
+        // code point sorts below every lowercase one) — a culture-sensitive check would disagree on exactly this pair.
+        var rejected = MessageBufferWriter.Create();
+        WriteHeader(ref rejected, StringKeyMessage.MessageId);
+        rejected.WriteInt32(2);
+        rejected.WriteString("b");
+        rejected.WriteInt32(2);
+        rejected.WriteString("a");
+        rejected.WriteInt32(1);
+
+        byte[] rejectedFrame = rejected.ToArray();
+        rejected.Dispose();
+        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<StringKeyMessage>(rejectedFrame));
+        Assert.Contains("strictly ascending", ex.Message);
+
+        var accepted = MessageBufferWriter.Create();
+        WriteHeader(ref accepted, StringKeyMessage.MessageId);
+        accepted.WriteInt32(2);
+        accepted.WriteString("B");
+        accepted.WriteInt32(2);
+        accepted.WriteString("a");
+        accepted.WriteInt32(1);
+
+        var rt = MessageSerializer.Deserialize<StringKeyMessage>(accepted.ToArray());
+        Assert.Equal(new[] { "B", "a" }, rt.Map!.Keys.ToArray());
+    }
+
+    [Fact]
+    public void duplicate_set_elements_are_rejected()
     {
         var writer = MessageBufferWriter.Create();
         WriteHeader(ref writer, CollectionMemberMessage.MessageId);
@@ -158,10 +198,49 @@ public class CompositeMemberTests
         writer.WriteInt32(-1); // NestedMaps
         writer.WriteInt32(-1); // NestedSets
 
-        var rt = MessageSerializer.Deserialize<CollectionMemberMessage>(writer.ToArray());
+        // A repeated element used to collapse through HashSet.Add; it cannot come from the writer, so it is rejected
+        // (ADR-0012, MP-ARCH-016).
+        byte[] frame = writer.ToArray();
+        writer.Dispose();
+        var ex = Assert.Throws<InvalidDataException>(() =>
+            MessageSerializer.Deserialize<CollectionMemberMessage>(frame));
+        Assert.Contains("strictly ascending", ex.Message);
+    }
 
-        Assert.Single(rt.Ids!);
-        Assert.Contains(4, rt.Ids!);
+    [Fact]
+    public void descending_set_elements_are_rejected()
+    {
+        var writer = MessageBufferWriter.Create();
+        WriteHeader(ref writer, SetOnlyMessage.MessageId);
+        writer.WriteInt32(2);
+        writer.WriteInt32(9);
+        writer.WriteInt32(3);
+
+        byte[] frame = writer.ToArray();
+        writer.Dispose();
+        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<SetOnlyMessage>(frame));
+        Assert.Contains("strictly ascending", ex.Message);
+    }
+
+    [Fact]
+    public void ascending_entries_from_the_writer_still_round_trip()
+    {
+        // The positive side of the same guard: every frame this writer produces must keep decoding, including the
+        // comparer-equal-free edge cases (empty collection, single entry, negative keys).
+        var msg = new CollectionMemberMessage
+        {
+            Map = new Dictionary<int, string> { [3] = "three", [-1] = "minus one", [0] = "zero" },
+            ByName = new Dictionary<string, int> { ["z"] = 1, ["Z"] = 2 },
+            Ids = new HashSet<int> { int.MinValue, 0, int.MaxValue },
+            Labels = new HashSet<string> { "b", "B", "a" },
+        };
+
+        var rt = MessageSerializer.Deserialize<CollectionMemberMessage>(MessageSerializer.Serialize(msg));
+
+        Assert.Equal(new[] { -1, 0, 3 }, rt.Map!.Keys.ToArray());
+        Assert.Equal(new[] { "Z", "z" }, rt.ByName!.Keys.ToArray());
+        Assert.Equal(new[] { int.MinValue, 0, int.MaxValue }, rt.Ids!.OrderBy(v => v));
+        Assert.Equal(3, rt.Labels!.Count);
     }
 
     [Fact]
@@ -190,6 +269,46 @@ public class CompositeMemberTests
         var lenient = new MessageBufferReader(bytes, MessageBufferReader.DefaultMaxNestingDepth, maxCollectionLength: 3);
         var rt = DictionaryOnlyMessage.Deserialize(ref lenient);
         Assert.Equal(3, rt.Map!.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]  // byte[] (bulk read)
+    [InlineData(false)] // List<double> (bulk read)
+    public void array_and_list_lengths_are_held_by_the_collection_cap(bool useArray)
+    {
+        // MP-SEC-002: arrays and List<T> used to read a raw int32, so a lowered cap protected Dictionary/HashSet only.
+        // The member is the first non-null collection in the declaration order, so this frame reaches it first.
+        var msg = useArray
+            ? new AllTypesMessage { Blob = new byte[3] }
+            : new AllTypesMessage { Samples = new List<double> { 1, 2, 3 } };
+        byte[] frame = MessageSerializer.Serialize(msg);
+
+        var ex = Assert.Throws<InvalidDataException>(() =>
+        {
+            var strict = new MessageBufferReader(frame, MessageBufferReader.DefaultMaxNestingDepth, maxCollectionLength: 2);
+            AllTypesMessage.Deserialize(ref strict);
+        });
+        Assert.Contains("exceeds the maximum of 2", ex.Message);
+
+        // A count at the limit still decodes, so the rejection is the cap and not an unrelated guard.
+        var atLimit = useArray
+            ? new AllTypesMessage { Blob = new byte[2] }
+            : new AllTypesMessage { Samples = new List<double> { 1, 2 } };
+        var lenient = new MessageBufferReader(
+            MessageSerializer.Serialize(atLimit), MessageBufferReader.DefaultMaxNestingDepth, maxCollectionLength: 2);
+        var rt = AllTypesMessage.Deserialize(ref lenient);
+        Assert.Equal(2, useArray ? rt.Blob!.Length : rt.Samples!.Count);
+    }
+
+    [Fact]
+    public void array_length_above_the_default_cap_throws_before_allocating()
+    {
+        // Same default limit as the Dictionary path, reached through the array read (MP-SEC-002).
+        byte[] bytes = MessageSerializer.Serialize(
+            new AllTypesMessage { Blob = new byte[MessageBufferReader.DefaultMaxCollectionLength + 1] });
+
+        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<AllTypesMessage>(bytes));
+        Assert.Contains("exceeds the maximum of 1000000", ex.Message);
     }
 
     [Fact]
@@ -441,6 +560,26 @@ public class CompositeMemberTests
         Assert.DoesNotContain(diagnostics, d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
         Assert.Contains("__dict", generated);
         Assert.Contains("ReadCollectionLength", generated);
+    }
+
+    [Fact]
+    public void generated_read_code_enforces_the_ascending_contract()
+    {
+        // Revert probe (MP-ARCH-016): the ordering check exists only in emitted code, so reverting the emitter must fail
+        // here even if the frame-level tests were deleted along with it. Both collection shapes emit their own check.
+        var (diagnostics, generated) = GeneratorProbe.Run("""
+            [Message(MessageKind.Standalone, 9105)]
+            public partial class OrderedCollections
+            {
+                public Dictionary<int, string>? Map { get; set; }
+                public HashSet<int>? Set { get; set; }
+            }
+            """);
+
+        Assert.DoesNotContain(diagnostics, d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        Assert.Contains("Compare(__prevKey", generated);
+        Assert.Contains("Compare(__prevItem", generated);
+        Assert.Equal(2, generated.Split("strictly ascending wire order").Length - 1);
     }
 
     static SelfMapNode BuildChain(int levels)

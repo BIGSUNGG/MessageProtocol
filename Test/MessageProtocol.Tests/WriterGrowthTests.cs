@@ -1,3 +1,4 @@
+﻿using System.Buffers;
 using MessageProtocol.Serialize;
 using Xunit;
 
@@ -128,6 +129,94 @@ public class WriterGrowthTests
 
     // `MessageBufferWriter` is a ref struct and cannot be captured by lambdas (Assert.Throws unavailable) —
     // exceptions are observed via helpers that take it by ref and use try/catch.
+
+    [Fact]
+    public void ascii_string_reserves_one_byte_per_char_not_the_utf8_worst_case()
+    {
+        // MP-PERF-002: ASCII reserves 4 + charCount; every string used to reserve 4 + 3×count + 3 regardless of content.
+        const int chars = 10_000;
+
+        var sink = new RecordingSink();
+        var writer = MessageBufferWriter.Create(sink);
+        try
+        {
+            writer.WriteString(new string('a', chars));
+            Assert.Equal(chars + 4, sink.MaxSpanRequest);
+        }
+        finally
+        {
+            writer.Dispose();
+        }
+
+        // Non-ASCII keeps the worst-case bound so the encoder can never overrun what was reserved; the wire bytes of both
+        // paths are identical (same length prefix + UTF-8 payload).
+        var nonAsciiSink = new RecordingSink();
+        var nonAsciiWriter = MessageBufferWriter.Create(nonAsciiSink);
+        try
+        {
+            nonAsciiWriter.WriteString(new string('가', chars));
+            Assert.Equal(4 + (3 * chars) + 3, nonAsciiSink.MaxSpanRequest);
+        }
+        finally
+        {
+            nonAsciiWriter.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ascii_string_rents_a_smaller_buffer_than_the_three_byte_bound()
+    {
+        // Rented-path counterpart of the sink assertion: 10k ASCII needs 10_004 bytes, so the pool hands back 16 KiB.
+        // Pre-fix the 30_007-byte reservation rented 32 KiB, and a 1k ASCII string rented 4 KiB instead of 1 KiB.
+        var writer = MessageBufferWriter.Create(256);
+        try
+        {
+            writer.WriteString(new string('a', 10_000));
+
+            Assert.Equal(10_004, writer.Length);
+            Assert.True(writer.Capacity < 32_768, $"rented {writer.Capacity} bytes for a 10k ASCII string");
+        }
+        finally
+        {
+            writer.Dispose();
+        }
+
+        var small = MessageBufferWriter.Create(256);
+        try
+        {
+            small.WriteString(new string('a', 1_000));
+
+            Assert.Equal(1_004, small.Length);
+            Assert.True(small.Capacity < 4_096, $"rented {small.Capacity} bytes for a 1k ASCII string");
+        }
+        finally
+        {
+            small.Dispose();
+        }
+    }
+
+    /// <summary>Records the largest <c>GetSpan</c> hint the writer asked for — the reservation, not the pool's rounding.</summary>
+    sealed class RecordingSink : IBufferWriter<byte>
+    {
+        byte[] _buffer = new byte[16];
+
+        public int MaxSpanRequest { get; private set; }
+
+        public void Advance(int count) { }
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            GetSpan(sizeHint);
+            return _buffer.AsMemory();
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0)
+        {
+            if (sizeHint > MaxSpanRequest) MaxSpanRequest = sizeHint;
+            if (_buffer.Length < sizeHint) _buffer = new byte[sizeHint];
+            return _buffer;
+        }
+    }
 
     static Exception? CatchEnsureCapacity(ref MessageBufferWriter writer, int additional)
     {

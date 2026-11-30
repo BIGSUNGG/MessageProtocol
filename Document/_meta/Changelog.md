@@ -1,6 +1,25 @@
-# Changelog
+﻿# Changelog
 
 문서 변경 기록. 최신이 위.
+
+## 2026-12-01 (17) (최종 감사 수정 4건 · 3.6.3)
+
+`.crew/audit/final/MP/findings.md` 의 미해결 4건을 모두 닫았다. 결정적 계약(정렬·중복·개수 상한)을 **읽기 쪽에서도 강제**하고, 예약 접두사 누락과 UTF-8 예약 낭비를 고쳤다. 와이어 바이트·지문·골든 카탈로그는 불변(재생성 없음)이다.
+
+- **MP-SEC-002 (M) — 개수 상한이 배열·List 에도 적용된다.** 생성기가 `T[]`·`List<T>` 길이를 생 `reader.ReadInt32()` 로 읽던 5개 지점(고정 크기 배열·가변 크기 배열·`SetCount` 벌크 List·비-`SetCount` 벌크 List·요소 루프 List)을 `reader.ReadCollectionLength()` 로 통일하고, 생성 코드의 중복 음수 검사를 지웠다(리더가 이미 거부). 상한을 낮춘 소비자에서 배열·List 가 dictionary/set 과 **동일하게** 방어되는지 회귀 테스트로 고정했다(`array_and_list_lengths_are_held_by_the_collection_cap`, `array_length_above_the_default_cap_throws_before_allocating`, `CollectionGuardTests` 의 세 케이스, netstandard 폴백 경로는 KI-17 테스트를 상한 이하 값으로 조정해 남은-버퍼 가드 자체를 계속 검증). **의도된 동작 변경**: 100만 개를 넘는 배열/List 프레임은 이제 `InvalidDataException` 이다(정당하게 큰 컬렉션은 리더 상한을 올린다 — 예외 메시지가 생성자 사용법을 안내). 와이어·지문 불변.
+- **MP-ARCH-015 (S2) — 실제로 방출되는 헬퍼 이름 전체를 예약한다.** `__ReadPayloadHeader_{suffix}`·`__PopulatePayloadExisting_{suffix}` 는 종전 접두사(`__ReadPayload_`·`__PopulatePayload_`)의 `StartsWith` 에 걸리지 않아 **CS0102 만 나고 MSGPROT020 은 없었다**. 예약 목록에 두 접두사를 추가하고, "짧은 접두사가 이 둘을 덮는다"는 거짓 주석을 고쳤다. 진단 테스트 2건(`MSGPROT020_header_helper_name_…`, `MSGPROT020_populate_existing_helper_name_…`)이 각각 Error·생성 차단·컴파일 오류 0 을 단언한다. 기존 `members_that_only_resemble_generated_names_are_still_generated` 는 그대로 통과한다(과잉 예약 없음).
+- **MP-ARCH-016 (S2) — reader 가 정렬·중복 계약을 검증한다.** 각 dictionary/set 엔트리를 직전 키/요소와 **같은 비교자**(`StringComparer.Ordinal` / `Comparer<T>.Default`)로 비교해 `>= 0` 이면 `InvalidDataException` 이다. 이 라이터는 정렬·동률 거부를 이미 강제하므로 그런 프레임은 위조·제3자 생성이고, 종전 동작은 dictionary 에서 값을 조용히 덮고(`dict[key]=value` 마지막 값 승리) set 에서 중복을 삼켰다. 비용은 엔트리당 비교 1회, 와이어·지문 불변, ADR-0012 §2 를 개정했다. 테스트: 중복 키·내림차순 키·Ordinal 역순 문자열·중복 요소·내림차순 요소 거부 5건, 정상 프레임 수용 1건, **되돌림 프로브** 1건(생성 코드에서 순서 검사를 지우면 `generated_read_code_enforces_the_ascending_contract` 가 실패).
+- **MP-PERF-002 (P2) — `WriteString` 의 ASCII 우선 예약.** 종전에는 모든 문자열이 최악 상한(`4 + 3×charCount + 3`)을 예약했다. ASCII(7비트)만 있으면 UTF-8 크기가 문자 수와 같으므로 `4 + charCount` 를 예약하고, 비ASCII·서로게이트가 하나라도 있으면 종전 상한을 쓴다(과소 예약 불가). 지배 비용은 1회 char 스캔(할당 없음)이고 와이어 바이트는 동일하다. 실측(Release, `IBufferWriter` sink + 대여 버퍼, 동일 프로브):
+
+| 케이스 | before | after |
+| ----- | ------ | ----- |
+| 1만 ASCII, 대여 용량 / 길이 | 32,768 / 10,004 B | **16,384** / 10,004 B |
+| 1만 ASCII, sink `GetSpan` 최대 요청 | 30,007 B | **10,004 B** |
+| 1천 ASCII, 대여 용량 / 길이 | 4,096 / 1,004 B | **1,024** / 1,004 B |
+| 1만 비ASCII, 대여 용량 / sink 요청 | 32,768 / 30,007 B | 32,768 / 30,007 B (불변) |
+
+- **검증** — `dotnet build` 경고 0·오류 0. `MessageProtocol.Tests` net8.0·net9.0 각각 **568 통과·실패 0·건너뜀 0**(556 → **+12**). 골든 카탈로그(`Test/MessageProtocol.Tests/Contracts/message-catalog.json`) 재생성 없음 — 와이어·지문·메시지 집합 불변. 보고서: `.crew/audit/lfeat/MP_fix6_report.md`.
+- **버전** — **3.6.3 (patch)**: 공개 API 표면 추가 없음(동작 강화·성능). 단 상한 초과 배열/List 프레임 거부는 런타임 동작 변경이므로 소비자는 릴리스 노트를 확인한다.
 
 ## 2026-11-30 (16) (CI 빌드 실패 수정 · 3.6.2)
 
