@@ -35,7 +35,7 @@ updated: 2026-12-01
 6. `05-Decisions/` ADR ([ADR-0001](../05-Decisions/ADR-0001-Rewrite-Bootstrap.md))
 7. [CONVENTIONS](./CONVENTIONS.md)
 
-## 패키지 요약 (3.6.4)
+## 패키지 요약 (3.6.5)
 
 | NuGet 패키지 | 설명 |
 | -------------- | ------ |

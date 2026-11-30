@@ -122,6 +122,43 @@ public class CollectionGuardTests
     }
 
     [Fact]
+    public void frame_bounded_length_within_the_remaining_bytes_passes()
+    {
+        // MP-SEC-003: this public member is the frame boundary for a hand-written read, so a count that fits the remaining
+        // bytes must pass unchanged — including the -1 null contract inherited from ReadCollectionLength.
+        var reader = new MessageBufferReader(new byte[] { 3, 0, 0, 0, 0xAA, 0xBB, 0xCC });
+
+        Assert.Equal(3, reader.ReadFrameBoundedCollectionLength());
+        Assert.Equal(3, reader.Remaining);
+
+        var nullReader = new MessageBufferReader(new byte[] { 0xFF, 0xFF, 0xFF, 0xFF });
+        Assert.Equal(-1, nullReader.ReadFrameBoundedCollectionLength());
+        Assert.Equal(0, nullReader.Remaining);
+    }
+
+    [Fact]
+    public void frame_bounded_length_above_the_remaining_bytes_throws_before_allocation()
+    {
+        // A prefix claiming more elements than the frame can hold cannot be decoded. The member must reject it itself
+        // (not leave the check to the generated read), so a hand-written `new byte[len]` cannot allocate from it.
+        AssertFrameBoundedLengthRejected(new byte[] { 5, 0, 0, 0, 0, 0, 0, 0 });
+        AssertFrameBoundedLengthRejected(new byte[] { 0xFF, 0xFF, 0xFF, 0x7F }); // int.MaxValue with nothing left
+    }
+
+    static void AssertFrameBoundedLengthRejected(byte[] frame)
+    {
+        var exception = Assert.Throws<EndOfStreamException>(() => ReadFrameBoundedLength(frame));
+
+        Assert.Contains("Collection length prefix exceeds the remaining buffer", exception.Message);
+    }
+
+    static int ReadFrameBoundedLength(byte[] frame)
+    {
+        var reader = new MessageBufferReader(frame);
+        return reader.ReadFrameBoundedCollectionLength();
+    }
+
+    [Fact]
     public void well_formed_collections_still_round_trip_after_guard_introduction()
     {
         var msg = new AllTypesMessage

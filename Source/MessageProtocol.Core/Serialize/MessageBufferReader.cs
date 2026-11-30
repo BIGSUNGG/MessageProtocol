@@ -290,22 +290,32 @@ namespace MessageProtocol.Serialize
 
         /// <summary>
         /// Reads the element count of a collection whose elements are one fixed wire byte — <c>byte[]</c>, <c>sbyte[]</c>,
-        /// <c>List&lt;byte&gt;</c>, <c>List&lt;sbyte&gt;</c>, and the <c>Memory&lt;byte&gt;</c>/<c>ReadOnlyMemory&lt;byte&gt;</c>
-        /// forms of those. Null and negative prefixes follow the same policy as <see cref="ReadCollectionLength"/>, but the count
-        /// is accepted up to the bytes left in the frame instead of <see cref="MaxCollectionLength"/>.
+        /// <c>List&lt;byte&gt;</c>, and <c>List&lt;sbyte&gt;</c>. Null and negative prefixes follow the same policy as
+        /// <see cref="ReadCollectionLength"/>, but the count is bounded by the bytes left in the frame instead of
+        /// <see cref="MaxCollectionLength"/>: a count above <see cref="Remaining"/> is rejected with
+        /// <see cref="EndOfStreamException"/> before anything is allocated.
         /// <para>
-        /// The cap cannot bound allocation here: the generated read drains the elements out of the frame itself, so a count above
-        /// the remaining bytes fails as <see cref="EndOfStreamException"/> before anything is allocated, and the allocation is
-        /// never larger than the frame the receiver already holds. Applying the count cap to these two element types rejected
-        /// legal large binary payloads (a 1,000,000+ byte array crossing the 1,000,000-element default), which is the 3.6.3
-        /// regression this member fixes in 3.6.4. Every other element type keeps the cap, because there the count is not bounded
-        /// by the frame.
+        /// The frame is the limit because these elements are one wire byte each, so an allocation of the count can never be
+        /// larger than the frame the receiver already holds. A count above the remaining bytes can never be decoded, so
+        /// rejecting it here also keeps a hand-written read (one that allocates from this count) from amplifying a 4-byte
+        /// prefix into a multi-gigabyte allocation. The generated read checks the same bound again, so its behavior is
+        /// unchanged. Applying the count cap to these element types rejected legal large binary payloads (a 1,000,000+ byte
+        /// array crossing the 1,000,000-element default), which is the 3.6.3 regression this member fixes in 3.6.4. Every
+        /// other element type keeps the cap, because there the count is not bounded by the frame. <c>Memory&lt;byte&gt;</c>
+        /// and <c>ReadOnlyMemory&lt;byte&gt;</c> members are not supported (MSGPROT006), so they have no form here.
         /// </para>
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int ReadFrameBoundedCollectionLength()
         {
-            return ReadCollectionPrefix();
+            int length = ReadCollectionPrefix();
+            if (length > Remaining)
+            {
+                // One wire byte per element, so a legal frame always has length <= Remaining; reject before a hand-written read allocates (MP-SEC-003).
+                throw new EndOfStreamException("Collection length prefix exceeds the remaining buffer.");
+            }
+
+            return length;
         }
 
         // -1 is null and any other negative value is corrupt for every collection shape; only the count cap differs by caller.

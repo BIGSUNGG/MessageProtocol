@@ -81,7 +81,7 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 | `ReadVarInt()` / `ReadVarUInt()` | 5번째 바이트(index 4)의 값이 `0x0F` 초과(상위 4비트 또는 계속 비트) → `InvalidDataException` |
 | `ReadVarLong()` / `ReadVarULong()` | 10번째 바이트(index 9)의 값이 `0x01` 초과(계속 비트 포함) → `InvalidDataException` |
 | `ReadCollectionLength()` | `int32` 접두사를 읽어 `-1`(null)·유효 개수를 돌려준다. 음수(≠-1) 또는 `MaxCollectionLength` 초과 → `InvalidDataException`. 생성 코드의 컬렉션 읽기 중 **원소가 1바이트 고정이 아닌** 모든 형태(`Dictionary`·`HashSet`·`string[]`·`int[]`·`List<T>` 등)가 이 메서드를 쓴다 |
-| `ReadFrameBoundedCollectionLength()` | 같은 접두사를 읽되 **개수 상한을 적용하지 않는다** — `-1`(null)·음수(≠-1) 거부 정책만 동일. 생성 코드의 `byte[]`·`sbyte[]`·`List<byte>`·`List<sbyte>` 읽기가 쓴다. 원소가 1바이트 고정이라 할당이 프레임 잔여 바이트로 이미 제한되므로 상한이 막을 증폭이 없다(3.6.4) |
+| `ReadFrameBoundedCollectionLength()` | 같은 접두사를 읽되 **개수 상한을 적용하지 않는다** — `-1`(null)·음수(≠-1) 거부 정책은 동일하고, 접두사가 남은 바이트보다 크면 **스스로** `EndOfStreamException` 으로 거부한다(3.6.5, MP-SEC-003). 생성 코드의 `byte[]`·`sbyte[]`·`List<byte>`·`List<sbyte>` 읽기가 쓴다. 원소가 1바이트 고정이라 할당이 프레임 잔여 바이트로 제한되므로 상한이 막을 증폭이 없다(3.6.4). `Memory<byte>`/`ReadOnlyMemory<byte>` 멤버는 이 경로를 쓰지 않는다 — 미지원 타입이며 생성 시 `MSGPROT006` 이다 |
 | `MessageBufferReader(span, maxNestingDepth, maxCollectionLength)` | 개수 상한을 리더 단위로 조정 (`0` 이하 → `ArgumentOutOfRangeException`) |
 | `DefaultMaxCollectionLength` / `MaxCollectionLength` | 기본 상한 `1_000_000` 과 인스턴스 상한 |
 
