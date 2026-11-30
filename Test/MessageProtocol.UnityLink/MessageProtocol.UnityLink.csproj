@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Contract markers only: the tool reflects over a consumer assembly, it never serializes. -->
+    <ProjectReference Include="..\..\Source\MessageProtocol.Core\MessageProtocol.Core.csproj" />
+  </ItemGroup>
+
+</Project>

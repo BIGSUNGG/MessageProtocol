@@ -27,6 +27,11 @@ Targets netstandard2.1 (Unity-compatible) and net6.0+.</Description>
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 런타임 단독 설치(Core only)에도 같은 Unity 링커 디스크립터를 넣는다 — 정본은 메타패키지 쪽 파일 하나 -->
+    <None Include="..\MessageProtocol\link.xml" Link="link.xml" Pack="true" PackagePath="unity~\" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- 버퍼 용량 산술(KI-22) 같은 내부 계약을 회귀 테스트가 직접 검증하도록 노출 -->
     <InternalsVisibleTo Include="MessageProtocol.Tests" />
   </ItemGroup>

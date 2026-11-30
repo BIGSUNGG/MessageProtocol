@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MessageProtocol for Unity — managed stripping (IL2CPP / Mono) does not cut the runtime.
+     MessageProtocol.Core is rooted whole because MessageSerializer keeps a reflection fallback
+     (RegisterType, generic registration, delegate creation) that the linker cannot see through.
+     Message types declared by YOUR assembly are not listed here: generate that half with
+     MessageProtocol.UnityLink and ship both files. See Document/Guides/Unity-Integration.md. -->
+<linker>
+  <assembly fullname="MessageProtocol.Core" preserve="all" />
+</linker>

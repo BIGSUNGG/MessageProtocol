@@ -35,11 +35,15 @@
     <ProjectReference Include="..\MessageProtocol.NetStandardFixtures\MessageProtocol.NetStandardFixtures.csproj" />
     <!-- 계약 골든 스냅샷 직렬화·파싱 — 갱신 도구와 테스트가 같은 포맷을 쓴다 (ADR-0010) -->
     <ProjectReference Include="..\MessageProtocol.ContractSnapshot\MessageProtocol.ContractSnapshot.csproj" />
+    <!-- Unity 링커 산출물(link.xml) 생성·정적 검증 도구 — 테스트가 같은 스키마·전수 포함 규칙을 고정한다 (MP-F04) -->
+    <ProjectReference Include="..\MessageProtocol.UnityLink\MessageProtocol.UnityLink.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- 계약 골든 파일: 테스트가 바이너리 옆에서 읽는다 -->
     <None Update="Contracts\message-catalog.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 배포되는 link.xml 정본: 테스트가 바이너리 옆에서 스키마를 검증한다 -->
+    <None Include="..\..\Source\MessageProtocol\link.xml" Link="link.xml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
