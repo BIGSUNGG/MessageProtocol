@@ -2,6 +2,16 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-12-01 (18) (byte[] 대용량 페이로드 회귀 수정 · 3.6.4)
+
+3.6.3 이 "배열·List 에도 개수 상한" 을 적용하면서 **정상적인 대용량 바이트 페이로드**를 거부하는 호환성 회귀를 만들었다. DS_RPC E2E `TcpTransportTests.Tcp_carries_a_large_payload`(1,000,000자 문자열 에코)가 3.6.3 핀에서 100% 실패(`System.InvalidOperationException: RPC session disconnected (Remote)`)하고 3.6.2 핀에서는 통과한다 — DRPC 는 호출 파라미터를 `byte[]` 로 직렬화하므로 1MB+ 페이로드가 `ReadCollectionLength()` 의 `DefaultMaxCollectionLength`(1,000,000)에 걸려 서버가 프레임을 거부했다. 와이어 바이트·지문·골든 카탈로그는 불변이다(재생성 없음).
+
+- **상한 적용 범위를 원소 타입으로 좁힌다.** 원소가 프레임 자체로 이미 제한되는 타입 — 1바이트 고정인 `byte`·`sbyte`(`byte[]`·`sbyte[]`, `List<byte>`·`List<sbyte>`, 그 `Memory`/`ReadOnlyMemory` 형태) — 은 앞으로 `MessageBufferReader.ReadFrameBoundedCollectionLength()` 로 접두사를 읽어 **개수 상한을 적용하지 않는다**. 근거: 생성 코드가 원소를 프레임에서 직접 읽어 내므로 할당이 프레임 잔여 바이트에 비례하고(개수 > 잔여 바이트면 할당 전에 `EndOfStreamException`), 상한이 막을 증폭이 존재하지 않는다. 반대로 상한을 적용하면 합법 프레임이 거부된다.
+- **그 밖의 원소 타입은 상한 유지**(MP-SEC-002 의도 보존): `string`·중첩 메시지·컬렉션·`int`/`double` 등 고정 크기 다바이트 원소, `byte` 기반 enum. `ReadCollectionLength()` 는 그대로이며 `-1`(null)·음수(≠-1) 거부 정책을 새 메서드와 공유한다(공통 접두사 읽기를 private `ReadCollectionPrefix()` 로 추출). 생성기의 판정은 `IsFrameBoundedElement`(SpecialType `System_Byte`/`System_SByte` 한정) 하나이며, 방출 지점은 벌크 배열 읽기·`SetCount` 벌크 List 읽기·비-`SetCount` 벌크 List 읽기 3곳이다(요소 루프·가변 크기 경로는 종전대로 `ReadCollectionLength()`).
+- **회귀 테스트.** ① `byte_array_payload_above_the_default_cap_round_trips`(1.5MB `byte[]`, 프레임이 실제로 상한을 넘는지까지 단언), `byte_list_payload_above_the_default_cap_round_trips`(1.5M `List<byte>`/`IList<byte>` 경로) ② `fixed_size_array_length_above_the_default_cap_throws_before_allocation`·`array_length_above_the_default_cap_throws_before_allocating`·`array_and_list_lengths_are_held_by_the_collection_cap` 를 `int[]` 로 옮겨 상한 유지 확인(픽스처에 최상위 `int[]` 멤버가 없어 `JaggedArrayMessage.Grid` 의 원소 배열을 쓴다 — 골든 카탈로그 고정 때문에 픽스처 추가 불가), `string[]` 은 종전 테스트가 그대로 덮는다 ③ `only_byte_element_collections_skip_the_count_cap` 이 방출 텍스트를 고정(`byte[]`·`sbyte[]`·`List<byte>`·`List<sbyte>` = 프레임 한계 4회, `int[]`·`List<int>`·`string[]` = 개수 상한 3회) ④ **되돌림 프로브**: `IsFrameBoundedElement` 를 `false` 로 되돌리면 ①의 두 테스트가 `Collection length 1500000 exceeds the maximum of 1000000` 으로 실패함을 실제로 실행해 확인하고 원복했다(상한 유지 케이스 2건은 그대로 통과 = ②의 독립성 확인).
+- **검증** — `dotnet build` 경고 0·오류 0. `MessageProtocol.Tests` net8.0·net9.0 각각 **571 통과·실패 0·건너뜀 0**(568 → **+3**). 골든 카탈로그(`Test/MessageProtocol.Tests/Contracts/message-catalog.json`) 재생성 없음. 보고서: `.crew/audit/lfeat/MP_fix7_report.md`.
+- **버전** — **3.6.4 (patch)**: 공개 API **추가** 1건(`MessageBufferReader.ReadFrameBoundedCollectionLength()`) — 기존 API·와이어·지문 불변. 3.6.3 이 거부하던 대용량 바이트 페이로드가 다시 수용되므로 소비자 관점에서는 동작 복원이다(반대 방향 회귀 없음: `byte` 외 컬렉션의 상한은 그대로).
+
 ## 2026-12-01 (17) (최종 감사 수정 4건 · 3.6.3)
 
 `.crew/audit/final/MP/findings.md` 의 미해결 4건을 모두 닫았다. 결정적 계약(정렬·중복·개수 상한)을 **읽기 쪽에서도 강제**하고, 예약 접두사 누락과 UTF-8 예약 낭비를 고쳤다. 와이어 바이트·지문·골든 카탈로그는 불변(재생성 없음)이다.

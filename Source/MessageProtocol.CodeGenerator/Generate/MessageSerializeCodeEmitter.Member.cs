@@ -535,8 +535,10 @@ namespace MessageProtocol.CodeGenerator.Generate
 
             // Length prefixes are read through ReadCollectionLength(): -1 is null, any other negative value is corrupt
             // (KI-6 / RG-02), and a count above the reader's MaxCollectionLength is rejected before allocating
-            // (MP-SEC-002 — the cap used to cover Dictionary/HashSet only). The writer emits -1 or a non-negative count,
-            // so legal frames are unaffected.
+            // (MP-SEC-002 — the cap used to cover Dictionary/HashSet only). A one-byte element (byte/sbyte) reads through
+            // ReadFrameBoundedCollectionLength instead: its allocation is already bounded by the remaining frame bytes, and
+            // the cap there rejected legal multi-megabyte binary payloads (3.6.4 regression fix). The writer emits -1 or a
+            // non-negative count, so legal frames are unaffected.
             static string EmitArrayRead(
                 IArrayTypeSymbol arrayType,
                 string targetExpression,
@@ -553,8 +555,9 @@ namespace MessageProtocol.CodeGenerator.Generate
                 if (IsBulkCopyable(elementType))
                 {
                     int size = GetBulkElementSize(elementType);
+                    string lengthCall = IsFrameBoundedElement(elementType) ? "ReadFrameBoundedCollectionLength" : "ReadCollectionLength";
                     return $@"{indent}{{
-{indent}    int __len{uid} = reader.ReadCollectionLength();
+{indent}    int __len{uid} = reader.{lengthCall}();
 {indent}    if (__len{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
 {indent}    {{
 {indent}        {targetExpression} = null;
@@ -740,7 +743,8 @@ namespace MessageProtocol.CodeGenerator.Generate
 
             // Length prefixes are read through ReadCollectionLength(): -1 is null, any other negative value is corrupt
             // (KI-6 / RG-02), and a count above the reader's MaxCollectionLength is rejected before allocating
-            // (MP-SEC-002 — the cap used to cover Dictionary/HashSet only).
+            // (MP-SEC-002 — the cap used to cover Dictionary/HashSet only). A one-byte element (byte/sbyte) reads through
+            // ReadFrameBoundedCollectionLength instead (3.6.4), so a large binary payload is not capped at 1,000,000 elements.
             static string EmitListRead(
                 ITypeSymbol elementType,
                 string targetExpression,
@@ -756,6 +760,7 @@ namespace MessageProtocol.CodeGenerator.Generate
                 if (IsBulkCopyable(elementType))
                 {
                     int size = GetBulkElementSize(elementType);
+                    string readCall = IsFrameBoundedElement(elementType) ? "ReadFrameBoundedCollectionLength()" : "ReadCollectionLength()";
                     // SetCount is .NET 8+ while AsSpan (the write fast path) is .NET 5+, and the write/read halves are chosen
                     // independently: on a net6.0/net7.0 consumer the write keeps the span copy while the read follows the indexer
                     // Add loop below. Both visit the elements in the same order and the wire is little-endian on every supported
@@ -764,7 +769,7 @@ namespace MessageProtocol.CodeGenerator.Generate
                     if (state.HasSetCount)
                     {
                         return $@"{indent}{{
-{indent}    int __c{uid} = reader.ReadCollectionLength();
+{indent}    int __c{uid} = reader.{readCall};
 {indent}    if (__c{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
 {indent}    {{
 {indent}        {targetExpression} = null;
@@ -794,7 +799,7 @@ namespace MessageProtocol.CodeGenerator.Generate
 
                     var bulkItemName = $"__item{uid}";
                     return $@"{indent}{{
-{indent}    int __c{uid} = reader.ReadCollectionLength();
+{indent}    int __c{uid} = reader.{readCall};
 {indent}    if (__c{uid} == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
 {indent}    {{
 {indent}        {targetExpression} = null;
@@ -986,6 +991,15 @@ namespace MessageProtocol.CodeGenerator.Generate
                 }
                 return GetBulkElementSize(typeSymbol) > 0;
             }
+
+            /// <summary>
+            /// Whether the collection count is bounded by the frame itself, so the reader's count cap is skipped: an element of
+            /// one fixed wire byte (<c>byte</c>/<c>sbyte</c>) makes the read allocation proportional to the frame bytes the
+            /// receiver already holds. Only the two byte primitives qualify — a <c>byte</c>-backed enum is one wire byte too, but
+            /// the exemption is about the element type alone, so enums keep the cap (MP-SEC-002 intent, 3.6.4).
+            /// </summary>
+            static bool IsFrameBoundedElement(ITypeSymbol typeSymbol) =>
+                typeSymbol.SpecialType == SpecialType.System_Byte || typeSymbol.SpecialType == SpecialType.System_SByte;
 
             static int GetBulkElementSize(ITypeSymbol typeSymbol)
             {

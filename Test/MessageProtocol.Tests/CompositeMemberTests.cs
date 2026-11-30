@@ -272,42 +272,56 @@ public class CompositeMemberTests
     }
 
     [Theory]
-    [InlineData(true)]  // byte[] (bulk read)
+    [InlineData(true)]  // int[] (bulk read; byte[] is not capped since 3.6.4 — the frame bounds a one-byte element)
     [InlineData(false)] // List<double> (bulk read)
     public void array_and_list_lengths_are_held_by_the_collection_cap(bool useArray)
     {
         // MP-SEC-002: arrays and List<T> used to read a raw int32, so a lowered cap protected Dictionary/HashSet only.
+        // byte[]/sbyte[] and their List forms are exempt (3.6.4); every other element type is still capped, which this pins.
         // The member is the first non-null collection in the declaration order, so this frame reaches it first.
-        var msg = useArray
-            ? new AllTypesMessage { Blob = new byte[3] }
-            : new AllTypesMessage { Samples = new List<double> { 1, 2, 3 } };
-        byte[] frame = MessageSerializer.Serialize(msg);
+        byte[] frame = useArray
+            ? MessageSerializer.Serialize(new JaggedArrayMessage { Grid = new[] { new[] { 1, 2, 3 } } })
+            : MessageSerializer.Serialize(new AllTypesMessage { Samples = new List<double> { 1, 2, 3 } });
 
         var ex = Assert.Throws<InvalidDataException>(() =>
         {
             var strict = new MessageBufferReader(frame, MessageBufferReader.DefaultMaxNestingDepth, maxCollectionLength: 2);
-            AllTypesMessage.Deserialize(ref strict);
+            if (useArray)
+            {
+                JaggedArrayMessage.Deserialize(ref strict);
+            }
+            else
+            {
+                AllTypesMessage.Deserialize(ref strict);
+            }
         });
         Assert.Contains("exceeds the maximum of 2", ex.Message);
 
         // A count at the limit still decodes, so the rejection is the cap and not an unrelated guard.
-        var atLimit = useArray
-            ? new AllTypesMessage { Blob = new byte[2] }
-            : new AllTypesMessage { Samples = new List<double> { 1, 2 } };
+        byte[] atLimitFrame = useArray
+            ? MessageSerializer.Serialize(new JaggedArrayMessage { Grid = new[] { new[] { 1, 2 } } })
+            : MessageSerializer.Serialize(new AllTypesMessage { Samples = new List<double> { 1, 2 } });
         var lenient = new MessageBufferReader(
-            MessageSerializer.Serialize(atLimit), MessageBufferReader.DefaultMaxNestingDepth, maxCollectionLength: 2);
-        var rt = AllTypesMessage.Deserialize(ref lenient);
-        Assert.Equal(2, useArray ? rt.Blob!.Length : rt.Samples!.Count);
+            atLimitFrame, MessageBufferReader.DefaultMaxNestingDepth, maxCollectionLength: 2);
+        if (useArray)
+        {
+            Assert.Equal(2, JaggedArrayMessage.Deserialize(ref lenient).Grid![0]!.Length);
+        }
+        else
+        {
+            Assert.Equal(2, AllTypesMessage.Deserialize(ref lenient).Samples!.Count);
+        }
     }
 
     [Fact]
     public void array_length_above_the_default_cap_throws_before_allocating()
     {
-        // Same default limit as the Dictionary path, reached through the array read (MP-SEC-002).
+        // Same default limit as the Dictionary path, reached through the array read (MP-SEC-002). int[] rather than byte[]:
+        // byte arrays are frame-bounded since 3.6.4 and int[] is the nearest multi-byte fixed-size element the fixtures hold.
         byte[] bytes = MessageSerializer.Serialize(
-            new AllTypesMessage { Blob = new byte[MessageBufferReader.DefaultMaxCollectionLength + 1] });
+            new JaggedArrayMessage { Grid = new[] { new int[MessageBufferReader.DefaultMaxCollectionLength + 1] } });
 
-        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<AllTypesMessage>(bytes));
+        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<JaggedArrayMessage>(bytes));
         Assert.Contains("exceeds the maximum of 1000000", ex.Message);
     }
 
