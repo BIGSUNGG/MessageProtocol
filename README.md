@@ -327,15 +327,15 @@ The overwrite is complete, never a merge: a reference member the wire marks `nul
 
 Rejection is not a rollback: a rejected header leaves the target untouched, a failure mid-payload leaves the members already read applied, and the reader is never advanced on failure. `false` means the frame was rejected — configuration and receiver errors throw instead: a missing populate delegate, or a hand-written populate delegate that itself throws `ArgumentException`, surfaces as `InvalidOperationException` naming the delegate. Reuse works for generated non-generic messages and for hand-written types that call `MessageSerializer.RegisterPopulate` themselves; closed generic constructions have no populate delegate and throw `InvalidOperationException`.
 
-### Streaming and zero-copy serialization (3.6.0)
+### Streaming serialization (3.6.0)
 
 Large frames no longer need a completed `byte[]` in the middle. Send straight into the transport's own buffer, and receive from a `ReadOnlySequence<byte>` or a `Stream`:
 
 ```csharp
-// send: writes into the sink's chunks — no intermediate frame copy
+// send: the finished frame is written in one call, so a failure leaves no partial frame
 MessageSerializer.Serialize(message, bufferWriter);            // IBufferWriter<byte>
 
-// receive from a sequence: single-segment slices are read in place,
+// receive from a sequence: a single-segment slice is read in place (code path),
 // multi-segment ones are linearized once through ArrayPool
 var placed = MessageSerializer.Deserialize<OrderPlaced>(sequence);
 
@@ -347,9 +347,9 @@ else
     await WaitForAsync(reader.NeededBytes);                   // nothing was consumed
 ```
 
-The wire format is unchanged — there is no length prefix, so the caller owns the frame length, exactly as `Deserialize(ref MessageBufferReader)` already required. `TryDeserialize`/`TryReadFrame` report `DeserializeStatus.NeedMoreData` (plus how many bytes are missing) instead of throwing while a frame is still arriving, and they keep the bytes already received. Corrupt frames keep their old classification: empty input is `ArgumentException`, a frame cut off by EOF is `EndOfStreamException`, bad headers and `NonId` trailing bytes are `InvalidDataException`.
+The wire format is unchanged — there is no length prefix, so the caller owns the frame length, exactly as `Deserialize(ref MessageBufferReader)` already required. `TryDeserialize`/`TryReadFrame` report `DeserializeStatus.NeedMoreData` (plus how many bytes are missing) instead of throwing while a frame is still arriving, and they keep the bytes already received. A closed stream also reports `NeedMoreData` — the reader cannot tell EOF from a delay, so track the transport's completion yourself. Corrupt frames keep their old classification: empty input is `ArgumentException`, a frame cut off by EOF is `EndOfStreamException`, bad headers and `NonId` trailing bytes are `InvalidDataException`.
 
-A writer created from an `IBufferWriter<byte>` (`MessageBufferWriter.Create(sink)`) has no frame buffer of its own: `WrittenSpan`, `Capacity`, `GetSpan`, `Advance`, `PatchInt32`, `ToArray` and `ToPooledBuffer` throw `NotSupportedException` there. Write through the `Write*` methods and call `Complete()` to commit the frame (disposing without completing discards the tail). For a measured comparison: a 1 MB payload costs **0 allocated bytes** through the sink path versus at least 1 MB through `byte[]`, with byte-identical frames.
+`MessageSerializer.Serialize(message, sink)` is **atomic**: the payload is serialized into a pooled scratch buffer and the completed frame is copied into the sink in one write, so a serialization failure leaves **zero bytes** behind. A 1 MB payload costs **0 allocated bytes** once the pool is warm and the sink's capacity is already reserved (reserve it up front — a default `ArrayBufferWriter<byte>` grows itself), versus at least 1 MB through `byte[]`; the frames are byte-identical. The low-level writer created from a sink (`MessageBufferWriter.Create(sink)`) is the opposite trade: it writes chunks as they fill, so an aborted frame can leave its already-committed prefix in the sink and the **caller discards that frame at its boundary**; `WrittenSpan`, `Capacity`, `GetSpan`, `Advance`, `PatchInt32`, `ToArray` and `ToPooledBuffer` throw `NotSupportedException` there (call `Complete()` for a successful frame).
 
 All generated messages also expose `Serialize(T, IBufferWriter<byte>)` and `Deserialize(ReadOnlySequence<byte>)`, so a generated call site can pick either path.
 

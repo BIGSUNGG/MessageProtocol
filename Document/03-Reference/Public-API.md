@@ -206,7 +206,7 @@ hex 2A 00 00 00
 | `RegisterGenericConstruction<T>(uint classId)` | 닫힌 제네릭 구성 등록 — (MessageId, ClassId) 런타임 키로 reader 디스패치에 올리고 `GetGenericClassId` 를 발행. 생성기가 구성 캐리어의 `[ModuleInitializer]` 에서 호출하지만 수동 시작 등록도 공개 경로다 |
 | `GetGenericClassId<T>()` | 닫힌 제네릭 구성의 ClassId 조회(미등록 0). 생성된 제네릭 `Serialize` 가 헤더 뒤 3바이트를 채우기 위해, 생성된 제네릭 `Deserialize` 가 **판독한 3바이트를 그 구성의 등록 ClassId 와 대조**하기 위해 호출한다(등록된 값 && 불일치 → `InvalidDataException`; 미등록 0 은 이전 동작 유지 — KI-5 의 제네릭 사각지대). **스코프 어셈블리의 생성 코드는 `ProtocolScope.For("billing").GetGenericClassId<T>()` 로 그 스코프의 등록을 읽는다**(기본 스코프는 종전과 동일한 `MessageSerializer.GetGenericClassId<T>()`) — 기본 스코프를 읽으면 스코프에 등록된 구성인데도 ClassId 0 이 되어 쓰기는 실패하고 읽기 대조는 휴면한다 |
 | `Serialize<T>(T)` / `Serialize<T>(T, ref writer)` | 선언 타입 `T`의 제네릭 캐시 경로 — 런타임 타입 미참조 |
-| `Serialize<T>(T, IBufferWriter<byte>)` / `Serialize(object, IBufferWriter<byte>)` | sink 직접 쓰기(무복사) — [스트리밍·시퀀스 입출력](#스트리밍시퀀스-입출력-mp-f03--360) |
+| `Serialize<T>(T, IBufferWriter<byte>)` / `Serialize(object, IBufferWriter<byte>)` | **원자적** sink 쓰기 — 완성 프레임을 한 번에 기록(실패 시 sink 무변경) — [스트리밍·시퀀스 입출력](#스트리밍시퀀스-입출력-mp-f03--360) |
 | `Deserialize<T>(ReadOnlySequence<byte>)` / `TryDeserialize<T>(…)` | 세그먼트 시퀀스·부분 읽기(`NeedMoreData`) — [스트리밍·시퀀스 입출력](#스트리밍시퀀스-입출력-mp-f03--360) |
 | `Serialize(object)` / `SerializeToWriter` | 런타임 타입 dispatch — 다형성(베이스 변수 + 파생 인스턴스) |
 | `SerializePooled<T>` / `SerializePooled(object)` | ArrayPool 기반 결과 (`PooledBuffer`) |
@@ -230,23 +230,25 @@ hex 2A 00 00 00
 
 | API | 설명 |
 | --- | --- |
-| `Serialize<T>(T, IBufferWriter<byte>)` · `Serialize(object, IBufferWriter<byte>)` | sink로 직접 쓰는 직렬화. 내부 프레임 버퍼가 없고 `Write*` 가 `IBufferWriter<byte>.GetSpan` 청크에 바로 쓰며, 반환 직전 `Complete()` 가 잔여를 커밋한다(실패 시 미커밋 분은 폐기 — 부분 프레임이 sink 에 남지 않는다) |
-| `MessageBufferWriter.Create(IBufferWriter<byte>, int maxNestingDepth = 64)` | 수동 구현이 같은 경로를 쓸 때의 sink 모드 writer. `IsStreaming` 으로 판별하고 `Complete()` 로 커밋한다. 이 모드에서 `WrittenSpan`·`Capacity`·`GetSpan`·`Advance`·`PatchInt32`·`ToArray`·`ToPooledBuffer` 는 `NotSupportedException`(프레임 버퍼 전용 표면 — 빈 결과를 돌려줘 유실을 숨기지 않는다), `Complete()` 이후 쓰기도 예외 |
-| `Deserialize<T>(ReadOnlySequence<byte>)` · `Deserialize(ReadOnlySequence<byte>)` | 단일 세그먼트는 `First.Span` 을 **무복사**로 읽고, 다중 세그먼트는 `ArrayPool` 로 정확히 한 번 선형화한 뒤 반환한다. 시퀀스 전체를 한 프레임으로 간주한다(빈 시퀀스 `ArgumentException`) |
-| `TryDeserialize<T>(ReadOnlySequence<byte>, int frameLength, out T value, out long bytesNeeded)` (+object) | 프레임 길이를 아는 비예외 진입. `data.Length < frameLength` 면 **파싱을 시작하지 않고** `DeserializeStatus.NeedMoreData` 와 `bytesNeeded` 만 돌려준다. 충분하면 정확히 `frameLength` 바이트만 읽고 `Success` |
-| `DeserializeFromStream<T>(Stream)` · `DeserializeFromStream<T>(Stream, int frameLength)` (+object) | 스트림에서 프레임 하나. `frameLength` 생략 시 EOF 까지(doubleing 버퍼). 정확히 그 바이트만 읽고, 스트림이 먼저 끝나면 `EndOfStreamException`(부분 프레임은 정상 반환값이 아니다 — 부분 **도착**은 `MessageStreamReader` 가 담당) |
-| `MessageStreamReader(Stream, bool leaveOpen = false, int initialCapacity = 256)` | 풀링 버퍼를 재사용하는 프레임 리더. `TryReadFrame<T>(int frameLength, out T)` 가 부족하면 `NeedMoreData`(도착분 보존, `BufferedBytes`/`NeededBytes` 노출)를, 성공하면 프레임을 소비하고 값을 돌려준다. 부분 읽기 중 다른 길이를 넘기면 `InvalidOperationException` |
+| `Serialize<T>(T, IBufferWriter<byte>)` · `Serialize(object, IBufferWriter<byte>)` | **원자적** sink 직렬화 — payload 를 먼저 `ArrayPool<byte>` 스크래치에 쓰고, 성공한 뒤 완성 프레임을 `IBufferWriter<byte>.Write` **한 번**으로 복사한다. 직렬화가 실패하면 sink 에 **아무 바이트도 남지 않는다**(부분 프레임 없음). 바이트는 `Serialize<T>(T)` 와 동일하고, sink 로의 복사는 정확히 1회다 |
+| `MessageBufferWriter.Create(IBufferWriter<byte>, int maxNestingDepth = 64)` | 수동 구현·직접 조립용 sink 모드 writer. `IsStreaming` 으로 판별하고 `Complete()` 로 커밋한다. **원자적이지 않다** — 청크가 차는 대로 sink 에 커밋하므로 실패한 프레임의 이미 커밋된 앞부분이 sink 에 남을 수 있다. 프레임 경계는 호출자 소유이므로, 호출자가 그 프레임을 통째로 폐기하고 다음 프레임을 이어 쓴다(전송 계층은 자기 프레임 길이로 불완전함을 판별한다). 이 모드에서 `WrittenSpan`·`Capacity`·`GetSpan`·`Advance`·`PatchInt32`·`ToArray`·`ToPooledBuffer` 는 `NotSupportedException`(프레임 버퍼 전용 표면 — 빈 결과를 돌려줘 유실을 숨기지 않는다), `Complete()` 이후 쓰기도 예외 |
+| `Deserialize<T>(ReadOnlySequence<byte>)` · `Deserialize(ReadOnlySequence<byte>)` | 단일 세그먼트는 `First.Span` 을 그대로 읽고(코드 경로 속성 — 반환 바이트·할당은 다중 세그먼트와 구별되지 않는다), 다중 세그먼트는 `ArrayPool` 로 정확히 한 번 선형화한 뒤 반환한다. 시퀀스 전체를 한 프레임으로 간주한다(빈 시퀀스 `ArgumentException`) |
+| `TryDeserialize<T>(ReadOnlySequence<byte>, int frameLength, out T value, out long bytesNeeded)` (+object) | 프레임 길이를 아는 비예외 진입. `data.Length < frameLength` 면 **파싱을 시작하지 않고** `DeserializeStatus.NeedMoreData` 와 `bytesNeeded` 만 돌려준다. 충분하면 정확히 `frameLength` 바이트만 읽고 `Success`. `frameLength` 가 상한(`2146435071`)을 넘거나 0 이하면 호출자 오류로 `ArgumentOutOfRangeException` — `bytesNeeded` 는 항상 상한 안의 값이다 |
+| `DeserializeFromStream<T>(Stream)` · `DeserializeFromStream<T>(Stream, int frameLength)` (+object) | 스트림에서 프레임 하나. `frameLength` 생략 시 EOF 까지(doubling 버퍼) 읽으므로 **파일·아카이브처럼 스트림이 프레임 경계에서 끝나는 경우에만** 쓴다 — 프레임이 둘 이상 들어 있으면 뒤 프레임까지 조용히 소비한다. 정확히 그 바이트만 읽고, 스트림이 먼저 끝나면 `EndOfStreamException`(부분 프레임은 정상 반환값이 아니다 — 부분 **도착**은 `MessageStreamReader` 가 담당) |
+| `MessageStreamReader(Stream, bool leaveOpen = false, int initialCapacity = 256)` | 풀링 버퍼를 재사용하는 프레임 리더. `TryReadFrame<T>(int frameLength, out T)` 가 부족하면 `NeedMoreData`(도착분 보존, `BufferedBytes`/`NeededBytes` 노출)를, 성공하면 프레임을 소비하고 값을 돌려준다. **닫힌 스트림(EOF)도 `NeedMoreData`** 다 — 리더는 EOF 와 "아직 안 옴"을 구별하지 못하므로 전송 계층의 종료 신호로 판별한다. 부분 읽기 중 다른 길이를 넘기면 `InvalidOperationException` |
 | `DeserializeStatus` | `Success`/`NeedMoreData` — 부분 읽기를 **예외가 아닌 상태**로 표현한다 |
 
-계약: 신규 경로도 기존 진입 분류를 그대로 따른다 — 빈 입력 `ArgumentException`, 프레임 중간 EOF `EndOfStreamException`, 헤더·와이어 불법과 NonId 잔여 바이트 `InvalidDataException`. `NeedMoreData` 는 "아직"이고 나머지는 "틀렸다"다. sink 모드 writer는 `PatchInt32` 가 없으므로 길이 되돌림 패치가 필요한 호출자는 기존 `byte[]` 경로를 쓴다. `PipeWriter`·비동기 API 는 3.6.0 범위 밖(전송 계층의 비동기 표면과 함께 설계).
+계약: **송신 경로는 둘이고 계약이 다르다.** 일상 경로는 `MessageSerializer.Serialize(T, IBufferWriter<byte>)` 하나다 — 완성 프레임만 sink 에 도달하므로 실패해도 부분 프레임이 남지 않고, 호출자는 sink 수명만 관리한다. `MessageBufferWriter.Create(sink)` 직접 조립은 저수준 경로다 — 청크가 차는 대로 커밋되므로 실패 시 부분 프레임이 남을 수 있고, **호출자가** 프레임 경계를 기준으로 그 프레임을 폐기하고 다음 프레임을 이어 쓴다(전송 계층 프레임 길이로 불완전한 프레임을 판별). `ProtocolScope` 는 sink 오버로드를 노출하지 않는다(스코프 인지가 필요한 호출자는 `MessageSerializer.Serialize(object, IBufferWriter<byte>)` 와 스코프 생성 코드를 쓴다).
 
-할당 실측(`StreamingSerializationTests`): 1MB 페이로드에서 sink 경로의 스레드 할당 증가 **0바이트**, 기존 `byte[]` 경로 ≥1MB — 두 프레임의 바이트는 동일하다. 생성기는 모든 메시지에 `Serialize(T, IBufferWriter<byte>)`·`Deserialize(ReadOnlySequence<byte>)` 오버로드를 추가 방출하고, 본문은 기존 `SerializerCache<T>` 델리게이트를 호출한다(와이어 생성 로직 중복 없음).
+신규 경로도 기존 진입 분류를 그대로 따른다 — 빈 입력 `ArgumentException`, 프레임 중간 EOF `EndOfStreamException`, 헤더·와이어 불법과 NonId 잔여 바이트 `InvalidDataException`, 상한 초과 `frameLength` `ArgumentOutOfRangeException`. `NeedMoreData` 는 "아직"이고 나머지는 "틀렸다"다. sink 모드 writer는 `PatchInt32` 가 없으므로 길이 되돌림 패치가 필요한 호출자는 기존 `byte[]` 경로를 쓴다. `PipeWriter`·비동기 API 는 3.6.0 범위 밖(전송 계층의 비동기 표면과 함께 설계).
+
+할당 실측(`StreamingSerializationTests`, net8.0·net9.0, 풀 더운 상태): 1MB payload 를 **미리 확보한**(`new ArrayBufferWriter<byte>(1MB + 4096)`) sink 로 보내는 원자적 경로의 스레드 할당 증가 **0바이트**(스크래치 rent/return 만 있고 GC 힙 할당 없음), `byte[]` 경로 **1,048,816바이트**, sink 를 기본 크기로 새로 만들면 그 sink 자체 성장분 **4,194,384바이트**(라이브러리가 아니라 목적지가 할당). 세 경우의 프레임 바이트는 동일하다. 생성기는 모든 메시지에 `Serialize(T, IBufferWriter<byte>)`·`Deserialize(ReadOnlySequence<byte>)` 오버로드를 추가 방출하고, 본문은 기존 `SerializerCache<T>` 델리게이트를 호출한다(와이어 생성 로직 중복 없음).
 
 ## 생성기 진단 위치·메시지 (MP-F07 · 3.6.0)
 
 진단이 고칠 곳을 직접 지목한다(공개 런타임 표면·생성 코드 바이트 불변, [Feature-Spec F18](../02-Architecture/Feature-Spec.md)). `MSGPROT005`·`MSGPROT013`·`MSGPROT018` 은 `[Message]` 의 **해당 생성자 인자**(`id: 16777216` 같은 이름 인자 포함)에, `MSGPROT001` 은 타입 식별자에, `MSGPROT002` 는 `partial` 이 아닌 **컨테이닝 타입**에 스쿼글을 놓는다(해석 실패 시에만 타입 위치로 폴백). `MSGPROT001`/`MSGPROT002` 메시지는 수정 방법을 문장으로 지시한다. 나머지 진단의 ID·위치·심각도는 불변.
 
-CodeFixProvider 는 **도입하지 않았다** — `Microsoft.CodeAnalysis.Workspaces.Common` 의존성과 IDE 전용 어셈블리 배포가 Unity 6.0(Roslyn 4.3) 의험 대비 이득보다 크다(위치·메시지 개선이 같은 목표를 의존성 0으로 달성). 생성기는 **이미 `IIncrementalGenerator`** 이므로 incremental 전환도 해당 없고 지원 SDK·Roslyn 최소 버전(`RoslynAnalyzerApiVersion` 4.3.0)은 불변이다. 카탈로그 수 정정: 릴리스 노트·문서의 "19종" 은 stale — 실제 **22종**(Shipped 16 + Unshipped 6)이며, 신규 골든 테스트가 두 파일과 descriptor 표를 대조한다.
+CodeFixProvider 는 **도입하지 않았다** — `Microsoft.CodeAnalysis.Workspaces.Common` 의존성과 IDE 전용 어셈블리 배포가 Unity 6.0(Roslyn 4.3) 의존성 부담 대비 이득보다 크다(위치·메시지 개선이 같은 목표를 의존성 0으로 달성). 생성기는 **이미 `IIncrementalGenerator`** 이므로 incremental 전환도 해당 없고 지원 SDK·Roslyn 최소 버전(`RoslynAnalyzerApiVersion` 4.3.0)은 불변이다. 카탈로그 수 정정: 릴리스 노트·문서의 "19종" 은 stale — 실제 **22종**(Shipped 16 + Unshipped 6)이며, 신규 골든 테스트가 두 파일과 descriptor 표를 대조한다.
 
 ## 죽은 API 감사 (2026-09-08)
 

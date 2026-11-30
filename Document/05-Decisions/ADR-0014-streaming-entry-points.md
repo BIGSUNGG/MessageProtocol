@@ -28,15 +28,17 @@ Accepted (2026-11-30) — 구현 MP-F03, 버전 3.6.0 (minor)
 
 프레임 길이 접두사를 도입하지 않는다. 스트림·시퀀스 진입점은 `frameLength` 를 **인자로 요구**한다(`TryDeserialize<T>(ReadOnlySequence<byte>, int frameLength, …)`, `DeserializeFromStream<T>(Stream, int frameLength)`, `MessageStreamReader.TryReadFrame<T>(int frameLength, …)`). 전송 계층(DS_Communication·DS_RPC)이 이미 프레이밍을 소유하므로 중복 계약을 만들지 않고, 기존 `byte[]` 경로의 바이트도 1비트도 바뀌지 않는다. `frameLength` 없이 쓰는 `DeserializeFromStream<T>(Stream)`(EOF 까지)와 `Deserialize<T>(ReadOnlySequence<byte>)`(시퀀스 전체)는 "이미 프레임 하나로 잘려 있다"는 호출자 주장을 그대로 받는다 — `Deserialize<T>(ref MessageBufferReader)` 가 경계를 호출자에게 맡긴 것과 같은 규율이다.
 
-### 2. 송신은 sink 모드 writer 하나로 무복사
+### 2. 송신은 두 경로 — 기본은 원자적, 저수준은 스트리밍
 
-`MessageBufferWriter` 에 **sink 모드**(`Create(IBufferWriter<byte>)`)를 추가했다. 프레임 버퍼가 없고 `Write*` 가 `IBufferWriter<byte>.GetSpan` 청크에 직접 쓴다. `Complete()` 가 마지막 청크를 `Advance` 로 커밋하고, `Dispose()` 는 **미커밋 꼬리를 폐기**한다(부분 프레임을 sink 에 남기지 않는다). 기존 경로는 같은 메서드 안에서 `if (_sink is not null)` 분기 하나만 추가했고 기본 경로 코드는 그대로다 — 기존 `byte[]` 프레임이 바이트 단위로 동일함을 기존 499 테스트가 계속 보증한다.
+`MessageSerializer.Serialize<T|object>(…, IBufferWriter<byte>)` 는 **원자적**이다. payload 를 `ArrayPool<byte>` 스크래치 버퍼에 먼저 직렬화하고, 성공한 뒤 완성 프레임을 `IBufferWriter<byte>.Write` **한 번**으로 복사한다 — 직렬화가 실패하면 sink 에 **아무 바이트도 남지 않는다**. 비용은 풀 버퍼 rent/return 과 sink 로의 복사 1회이고, 정상상태(풀이 더운 상태·sink 용량 확보)의 GC 힙 할당은 **0바이트**다. (2026-11-30 리뷰 F1 개정: 초안은 이 진입점을 sink 모드 writer 로 직접 쓰면서 "`Dispose()` 는 미커밋 꼬리를 폐기한다(부분 프레임을 sink 에 남기지 않는다)"고 적었지만, 청크가 차는 대로 `Advance` 로 커밋하므로 4KB 를 넘긴 뒤 실패하면 앞부분이 sink 에 남는 것이 실측으로 확인됐다. 공개 계약을 문서로 약화하지 않고 구현을 계약에 맞췄다.)
+
+`MessageBufferWriter` 의 **sink 모드**(`Create(IBufferWriter<byte>)`)는 저수준 조립 경로로 남는다. `Write*` 가 `IBufferWriter<byte>.GetSpan` 청크에 직접 쓰고 청크가 차는 대로 커밋하므로, 실패한 프레임의 이미 커밋된 앞부분이 sink 에 **남을 수 있다**. 프레임 경계는 호출자 소유이므로(§1) 호출자가 그 프레임을 통째로 폐기하고 다음 프레임을 이어 쓴다 — 수신 측은 전송 계층이 소유한 프레임 길이로 불완전한 프레임을 판별해 버린다. `Complete()` 는 멱등이고 `Dispose()` 는 **미커밋 꼬리만** 폐기한다.
 
 sink 모드에서 프레임 버퍼 전용 표면(`WrittenSpan`·`Capacity`·`GetSpan`·`Advance`·`PatchInt32`·`ToArray`·`ToPooledBuffer`)은 `NotSupportedException` 이다. 조용한 빈 결과를 돌려주면 호출자가 데이터 유실을 놓치므로 즉시 실패한다.
 
-### 3. 수신: 단일 세그먼트는 무복사, 다중 세그먼트는 한 번만 선형화
+### 3. 수신: 단일 세그먼트는 그 자리에서, 다중 세그먼트는 한 번만 선형화
 
-`Deserialize<T>(ReadOnlySequence<byte>)` 는 `IsSingleSegment` 면 `First.Span` 을 그대로 읽고(무복사), 다중 세그먼트면 `ArrayPool` 로 정확히 한 번 선형화한 뒤 반환한다 — 호출자가 직접 모으는 것과 같은 비용이지만 풀링·반환을 라이브러리가 책임진다.
+`Deserialize<T>(ReadOnlySequence<byte>)` 는 `IsSingleSegment` 면 `First.Span` 을 그대로 읽고, 다중 세그먼트면 `ArrayPool` 로 정확히 한 번 선형화한 뒤 반환한다 — 호출자가 직접 모으는 것과 같은 비용이지만 풀링·반환을 라이브러리가 책임진다. 단일 세그먼트의 "선형화 없음"은 **코드 경로 속성**이다: 두 경로 모두 같은 바이트를 돌려주고 할당도 풀 기반이라 공개 관측 계약으로 고정하지 않는다(리뷰 F3).
 
 ### 4. 부분 읽기는 상태값으로 표현한다 (`DeserializeStatus`)
 
@@ -62,10 +64,11 @@ sink 모드에서 프레임 버퍼 전용 표면(`WrittenSpan`·`Capacity`·`Get
 ## Consequences
 
 - 공개 표면이 6개 늘었다: `Serialize(T|object, IBufferWriter<byte>)`, `MessageBufferWriter.Create(IBufferWriter<byte>, …)`·`IsStreaming`·`Complete()`, `Deserialize<T|object>(ReadOnlySequence<byte>)`, `TryDeserialize`(+`DeserializeStatus`), `DeserializeFromStream`(4개), `MessageStreamReader`.
-- 1MB 페이로드 실측: sink 경로의 스레드 할당 증가 **0바이트**(기존 `byte[]` 경로 ≥1MB), 두 경로의 프레임 바이트 동일. 측정은 `StreamingSerializationTests` 가 `GC.GetAllocatedBytesForCurrentThread()` 로 고정한다.
+- 1MB 페이로드 실측(풀 더운 상태): 원자적 경로 **0바이트**(미리 확보한 sink 기준), `byte[]` 경로 1,048,816바이트, 기본 크기 sink 는 목적지 자체 성장분 4,194,384바이트. 측정은 `StreamingSerializationTests` 가 `GC.GetAllocatedBytesForCurrentThread()` 로 고정한다. 원자적 경로는 목적지로의 복사가 정확히 1회다(스크래치 경유).
+- `TryDeserialize` 는 `frameLength` 가 상한(`2146435071`)을 넘으면 `ArgumentOutOfRangeException` 을 던진다 — `bytesNeeded` 는 항상 상한 안의 값이다(리뷰 F2). `MessageStreamReader` 는 닫힌 스트림(EOF)도 `NeedMoreData` 로 보고한다: EOF 와 지연을 구별하지 못하므로 전송 계층의 종료 신호가 판별 수단이다(리뷰 F4).
 - sink 모드는 `PatchInt32` 를 지원하지 않는다 — 길이 되돌림 패치는 프레임 버퍼가 있어야 하고, 스트리밍에서는 프레임 길이를 호출자가 이미 안다. 길이 예약이 필요한 호출자는 기존 `byte[]` 경로를 쓴다.
 - `Dispose()` 후 `Complete()` 는 커밋할 것이 없다(no-op), `Complete()` 후 쓰기는 `InvalidOperationException`.
-- 와이어·카탈로그·지문·기존 진입점 분류는 불변. 기존 499 테스트가 그대로 통과하고 신규 23건이 스트리밍 계약을 고정한다.
+- 와이어·카탈로그·지문·기존 진입점 분류는 불변. 회귀 0(총 532, net8.0·net9.0 각각)이고, F03 스트리밍 계약 25건이 원자성·저수준 부분 프레임·상한 초과를 포함해 고정한다.
 
 ## 버전 정책
 
@@ -73,4 +76,4 @@ sink 모드에서 프레임 버퍼 전용 표면(`WrittenSpan`·`Capacity`·`Get
 
 ## 검증
 
-`Test/MessageProtocol.Tests/StreamingSerializationTests.cs` 23건 — sink/byte[] 바이트 동일, 1MB 할당 0바이트, 단일·다중 세그먼트 시퀀스, 세그먼트 경계 프레임, `NeedMoreData`(시퀀스·스트림·리더)와 부분 도착분 보존, `frameLength` 불일치 `InvalidOperationException`, 스트림 EOF `EndOfStreamException`, NonId 잔여·손상 `InvalidDataException`, sink 모드 `NotSupportedException` 7종, `Complete` 후 쓰기, `Dispose` 미커밋 폐기, 생성기 방출 오버로드(문자열 골든) 및 그 오버로드의 실제 왕복. 되돌림 프로브: `Serialize(T, IBufferWriter<byte>)` 를 `SerializePooled` + `bufferWriter.Write` 로 되돌리면 1MB 할당 테스트가 실패한다(복사 1회 재도입). 기존 507건 회귀 0(총 530, net8.0·net9.0 각각).
+`Test/MessageProtocol.Tests/StreamingSerializationTests.cs` 25건 — 원자적 송신 실패 시 sink 0바이트(generic/object/생성 오버로드 3경로, 4KB 청크 경계를 넘긴 뒤 strict UTF-8 실패), 저수준 sink writer 가 부분 프레임을 남기고 호출자가 경계에서 폐기한 뒤 다음 프레임이 정상 파싱됨, sink/byte[] 바이트 동일, 1MB 할당 0, `frameLength` 상한 초과 `ArgumentOutOfRangeException`, 단일·다중 세그먼트 시퀀스, 세그먼트 경계 프레임, `NeedMoreData`(시퀀스·스트림·리더)와 부분 도착분 보존, `frameLength` 불일치 `InvalidOperationException`, 스트림 EOF `EndOfStreamException`, NonId 잔여·손상 `InvalidDataException`, sink 모드 `NotSupportedException` 7종, `Complete` 후 쓰기, 생성기 방출 오버로드(문자열 골든) 및 그 오버로드의 실제 왕복. 되돌림 프로브(실측): 원자적 송신을 sink 모드(`Create(bufferWriter)`+`Complete`)로 되돌리면 `Streaming_serialize_leaves_the_sink_untouched_when_serialization_fails` 가 실패한다. 기존 507건 회귀 0(총 532, net8.0·net9.0 각각).

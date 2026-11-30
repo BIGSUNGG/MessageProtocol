@@ -2,6 +2,7 @@ using MessageProtocol;
 using MessageProtocol.Serialize;
 using MessageProtocol.Tests.Fixtures;
 using System.Buffers;
+using System.Text;
 using Xunit;
 
 namespace MessageProtocol.Tests;
@@ -74,15 +75,55 @@ public class StreamingSerializationTests
     }
 
     [Fact]
-    public void Streaming_writer_discards_the_uncommitted_tail_when_disposed_without_complete()
+    public void Streaming_serialize_leaves_the_sink_untouched_when_serialization_fails()
     {
-        var sink = new ArrayBufferWriter<byte>();
+        // The lone surrogate fails strict UTF-8 encoding only after the payload has crossed several chunk
+        // boundaries, so an implementation that commits as it goes would leave a partial frame behind.
+        var message = new AllTypesMessage { Blob = new byte[5000], Tags = BadTags() };
+
+        var genericSink = new ArrayBufferWriter<byte>();
+        Assert.Throws<EncoderFallbackException>(() => MessageSerializer.Serialize(message, genericSink));
+        Assert.Equal(0, genericSink.WrittenCount);
+
+        var objectSink = new ArrayBufferWriter<byte>();
+        Assert.Throws<EncoderFallbackException>(() => MessageSerializer.Serialize((object)message, objectSink));
+        Assert.Equal(0, objectSink.WrittenCount);
+
+        var generatedSink = new ArrayBufferWriter<byte>();
+        Assert.Throws<EncoderFallbackException>(() => AllTypesMessage.Serialize(message, generatedSink));
+        Assert.Equal(0, generatedSink.WrittenCount);
+    }
+
+    static string[] BadTags()
+    {
+        var tags = new string[2000];
+        for (int i = 0; i < tags.Length; i++)
+        {
+            tags[i] = new string('a', 10);
+        }
+
+        tags[^1] = "\uD800"; // lone surrogate: strict UTF-8 rejects it mid-frame
+        return tags;
+    }
+
+    [Fact]
+    public void Streaming_writer_commits_a_partial_frame_that_the_caller_discards_at_the_boundary()
+    {
+        var sink = new DiscardableSink();
         var writer = MessageBufferWriter.Create(sink);
 
-        writer.WriteInt32(1234);
-        writer.Dispose(); // an aborted frame must not leave a partial frame in the destination
+        writer.WriteBytes(new byte[5000]);
+        writer.WriteBytes(new byte[9000]); // forces the first chunk to be committed (member-level abort point)
+        writer.Dispose();                  // aborted frame
 
-        Assert.Equal(0, sink.WrittenCount);
+        int partial = sink.WrittenCount;
+        Assert.True(partial > 0, "the low-level streaming writer commits chunks as they fill: an aborted frame stays in the sink");
+
+        // The caller owns framing: drop the incomplete frame at the boundary where it began, then keep going.
+        sink.DiscardLast(partial);
+        MessageSerializer.Serialize(new FlatMessage { Value = 42 }, sink);
+
+        Assert.Equal(42, MessageSerializer.Deserialize<FlatMessage>(sink.WrittenSpan).Value);
     }
 
     [Fact]
@@ -179,8 +220,10 @@ public class StreamingSerializationTests
     }
 
     [Fact]
-    public void ReadOnlySequence_deserialize_reads_a_single_segment_without_linearizing()
+    public void ReadOnlySequence_deserialize_reads_a_single_segment_frame()
     {
+        // The in-place read of a single segment is a code-path property (both paths return the same bytes and
+        // allocate from the pool), so this fixes the behavior, not an observable "no linearization" claim.
         var message = NestedMessage();
         byte[] frame = MessageSerializer.Serialize(message);
 
@@ -261,6 +304,18 @@ public class StreamingSerializationTests
 
         Assert.Throws<EndOfStreamException>(
             () => MessageSerializer.TryDeserialize<FlatMessage>(new ReadOnlySequence<byte>(frame), frame.Length - 1, out _, out _));
+    }
+
+    [Fact]
+    public void TryDeserialize_rejects_a_frame_length_above_the_maximum_frame_size()
+    {
+        byte[] frame = MessageSerializer.Serialize(new FlatMessage { Value = 42 });
+        var sequence = new ReadOnlySequence<byte>(frame);
+
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => MessageSerializer.TryDeserialize<FlatMessage>(sequence, int.MaxValue, out _, out _));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => MessageSerializer.TryDeserialize(sequence, int.MaxValue, out object? _, out _));
     }
 
     [Fact]
@@ -412,6 +467,48 @@ public class StreamingSerializationTests
             var next = new Segment(memory) { RunningIndex = RunningIndex + Memory.Length };
             Next = next;
             return next;
+        }
+    }
+
+    /// <summary>A sink that can drop its tail again, standing in for a transport discarding an aborted frame.</summary>
+    sealed class DiscardableSink : IBufferWriter<byte>
+    {
+        byte[] _buffer = new byte[256];
+        int _written;
+
+        internal int WrittenCount => _written;
+        internal ReadOnlySpan<byte> WrittenSpan => _buffer.AsSpan(0, _written);
+        internal void DiscardLast(int count) => _written -= count;
+
+        public void Advance(int count) => _written += count;
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            int available = Ensure(sizeHint);
+            return _buffer.AsMemory(_written, available);
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0)
+        {
+            int available = Ensure(sizeHint);
+            return _buffer.AsSpan(_written, available);
+        }
+
+        int Ensure(int sizeHint)
+        {
+            int needed = Math.Max(sizeHint, 1);
+            int size = _buffer.Length;
+            while (size - _written < needed)
+            {
+                size *= 2;
+            }
+
+            if (size != _buffer.Length)
+            {
+                Array.Resize(ref _buffer, size);
+            }
+
+            return _buffer.Length - _written;
         }
     }
 

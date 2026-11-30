@@ -2,19 +2,31 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-30 (13) (L 기능 · Wave 3 · 리뷰 F1~F6 수정)
+
+리뷰(`.crew/reviews/lwave3-MP.md`) BLOCK F1 은 공개 계약이 거짓이었던 사안이다: `Serialize(…, IBufferWriter<byte>)` 가 "실패 시 sink 에 아무것도 남기지 않는다"고 적혀 있었지만 sink 모드 writer 가 청크를 차는 대로 `Advance` 하므로 4KB 를 넘긴 뒤 실패하면 앞부분이 남았고, 그 실패 모드를 잡는다고 이름 붙은 테스트는 4바이트만 써서 첫 청크에 머물러 늘 통과했다. 계약을 문서로 약하게 만들지 않고 **구현을 계약에 맞췄다**. 와이어·골든·기존 진입점 바이트는 불변.
+
+- **(F1) 원자적 송신** — `MessageSerializer.Serialize<T|object>(…, IBufferWriter<byte>)` 는 이제 payload 를 `ArrayPool<byte>` 스크래치에 먼저 직렬화하고, 성공한 뒤 완성 프레임을 `IBufferWriter<byte>.Write` **한 번**으로 복사한다. 실패하면 sink 에 **아무 바이트도 남지 않는다**. 저수준 `MessageBufferWriter.Create(IBufferWriter<byte>)` 는 그대로 남기되 계약을 명시했다 — 청크가 차는 대로 커밋하므로 **부분 프레임이 남을 수 있고**, 프레임 경계는 호출자 소유이므로 호출자가 그 프레임을 통째로 폐기하고 다음 프레임을 이어 쓴다(수신 측은 전송 계층의 프레임 길이로 판별).
+- **(F1) 테스트 교체** — 이름만 걸려 있던 `Streaming_writer_discards_the_uncommitted_tail_when_disposed_without_complete`(4바이트 = 첫 청크, 늘 통과)를 지우고 ① `Streaming_serialize_leaves_the_sink_untouched_when_serialization_fails` — 5KB blob + 2000개 문자열(마지막이 lone surrogate)로 청크 경계를 넘긴 뒤 strict UTF-8 실패를 일으키고 generic·object·생성 오버로드 3경로에서 sink `WrittenCount == 0` 을 단정, ② `Streaming_writer_commits_a_partial_frame_that_the_caller_discards_at_the_boundary` — 저수준 경로가 부분 바이트를 남기면 호출자가 경계에서 폐기하고 다음 프레임이 정상 파싱됨을 고정, 를 추가했다. 되돌림 프로브(실측): sink 송신을 `Create(bufferWriter)`+`Complete()` 로 되돌리면 ① 만 실패한다.
+- **(F2) `TryDeserialize` 상한** — `frameLength` 가 `MaxFrameBytes`(2146435071)를 넘으면 `ArgumentOutOfRangeException` 이다. 종전에는 `int.MaxValue` 를 받아 `bytesNeeded` 2,147,483,634 를 돌려주며 2GB 대기를 요구했고, 이는 `DeserializeFromStream`·`MessageStreamReader` 가 이미 거부하던 값이다. ReadOnlySequence 경로만 빠져 있었다. 이제 부분 읽기 보고값도 항상 상한 안이다.
+- **(F3·F4·F6) 문서 정확성** — 단일 세그먼트 `First.Span` 읽기는 **관측 계약이 아니라 코드 경로 속성**임을 공개 문서·주석에 명시(할당도 풀 기반이라 구별 불가). `MessageStreamReader` 는 닫힌 스트림(EOF)도 `NeedMoreData` 로 보고한다는 한계를 문서화(EOF 와 지연을 구별하지 못한다, ADR·Public-API·CLI 스킬). 송신 표면이 둘임을 명시하고 **정규 경로는 `MessageSerializer.Serialize(…, IBufferWriter<byte>)`**, 저수준 writer 는 "실패 시 호출자가 sink 소유권을 갖는 조립 경로"로 문서화했다.
+- **(F5) 수치·문구 정정** — 1MB 할당 0바이트는 **pool 더운 상태 + sink 용량 확보** 조건에서만 참이다(미리 확보한 sink 0B / 기본 `ArrayBufferWriter` 4,194,384B / `byte[]` 경로 1,048,816B). 카탈로그 "그 외 16종" → 17종.
+- **문서** — `Public-API`(스트리밍 계약·상한·EOF·할당 수치), README 스트리밍 절, `skills/messageprotocol/SKILL.md`, `Feature-Spec` F17(송신 계약 두 경로·F18 오타), [ADR-0014](../05-Decisions/ADR-0014-streaming-entry-points.md) §2·§3·Consequences·검증, `.crew/audit/lfeat/MP_fix3_report.md`, 본 Changelog. (12) 항목의 잘못된 문면(부분 프레임 미잔류·할당 무조건 0·530건)은 이 항목 기준으로 정정했다.
+- **검증** — 여섯 프로젝트 각각 `--no-incremental` 빌드 **경고 0·오류 0**(솔루션 단위 `--no-incremental` 은 분석기 어셈블리를 같은 실행에서 다시 빌드하는 기존 MSBuild 순서 경합으로 `CS0006`·파일 잠금 경고가 재현된다 — 이번 변경과 무관, 옛 보고서 §6 에 기존 기록). `MessageProtocol.Tests` net8.0·net9.0 각각 **532 통과·실패 0·건너뜀 0**(530 → +2). 기존 `byte[]` 와이어·골든 카탈로그 불변. 되돌림 프로브: 원자성 구현 제거 시 새 테스트 실패.
+
 ## 2026-11-30 (12) (L 기능 · Wave 3 · MP-F03·MP-F07 · 3.6.0)
 
-두 기능 모두 **순수 추가형**이다 — 와이어·카탈로그·지문·기존 진입점 바이트와 분류는 불변, 기존 499 테스트가 그대로 통과한다. 신규 31건이 스트리밍 계약과 진단 위치를 고정한다. 버전 **3.6.0**, ADR 신규 1건([ADR-0014](../05-Decisions/ADR-0014-streaming-entry-points.md)).
+두 기능 모두 **순수 추가형**이다 — 와이어·카탈로그·지문·기존 진입점 바이트와 분류는 불변, 기존 499 테스트가 그대로 통과한다. 신규 31건이 스트리밍 계약과 진단 위치를 고정한다. 버전 **3.6.0**, ADR 신규 1건([ADR-0014](../05-Decisions/ADR-0014-streaming-entry-points.md)). *(아래 F03 서술 중 sink 잔류·할당 수치는 (13) 항목에서 정정됨 — 원자적 송신으로 계약을 구현에 맞췄다.)*
 
 ### MP-F03 — 스트림·시퀀스 기반 무복사 경로
 
-- **송신** — `MessageBufferWriter` 에 **sink 모드** (`Create(IBufferWriter<byte>, int maxNestingDepth = 64)`, `IsStreaming`, `Complete()`) 를 추가했다. 프레임 버퍼 없이 `Write*` 가 sink 의 `GetSpan` 청크에 직접 쓰고, `Complete()` 가 잔여를 커밋하며 `Dispose()` 는 **미커밋 꼬리를 폐기**한다(부분 프레임을 sink 에 남기지 않음). 기존 경로는 메서드마다 `if (_sink is not null)` 분기 하나만 늘었고 기본 코드·바이트는 그대로다. sink 모드에서 `WrittenSpan`·`Capacity`·`GetSpan`·`Advance`·`PatchInt32`·`ToArray`·`ToPooledBuffer` 는 `NotSupportedException`(조용한 빈 결과로 유실을 숨기지 않는다).
+- **송신** — `MessageBufferWriter` 에 **sink 모드** (`Create(IBufferWriter<byte>, int maxNestingDepth = 64)`, `IsStreaming`, `Complete()`) 를 추가했다. 프레임 버퍼 없이 `Write*` 가 sink 의 `GetSpan` 청크에 직접 쓰고, `Complete()` 가 잔여를 커밋하며 `Dispose()` 는 **미커밋 꼬리만** 폐기한다. 청크는 차는 대로 커밋되므로 실패한 프레임의 앞부분이 sink 에 남을 수 있다 — 그래서 공개 진입점 `Serialize(…, IBufferWriter<byte>)` 는 (13) 라운드에서 **원자적**(스크래치 경유 1회 쓰기)으로 바꿨고, 저수준 sink 모드는 "부분 프레임을 호출자가 경계에서 폐기" 계약으로 문서화했다. 기존 경로는 메서드마다 `if (_sink is not null)` 분기 하나만 늘었고 기본 코드·바이트는 그대로다. sink 모드에서 `WrittenSpan`·`Capacity`·`GetSpan`·`Advance`·`PatchInt32`·`ToArray`·`ToPooledBuffer` 는 `NotSupportedException`(조용한 빈 결과로 유실을 숨기지 않는다).
 - **새 진입점** — `MessageSerializer.Serialize<T>(T, IBufferWriter<byte>)`·`Serialize(object, …)`(스코프 인지 포함), `Deserialize<T>(ReadOnlySequence<byte>)`·`Deserialize(ReadOnlySequence<byte>)`(단일 세그먼트 무복사 / 다중 세그먼트는 `ArrayPool` 1회 선형화), `TryDeserialize<T>(seq, frameLength, out T, out long bytesNeeded)`(+object), `DeserializeFromStream<T>(Stream[, frameLength])`(+object), `MessageStreamReader`(`TryReadFrame<T>`, `BufferedBytes`, `NeededBytes`), `DeserializeStatus{Success,NeedMoreData}`.
 - **부분 읽기** — 데이터가 모자라면 **파싱을 시작하지 않고** `NeedMoreData` + 부족 바이트 수를 돌려준다. 흐름 제어에 예외를 쓰지 않고, 스트림 경로는 필요한 만큼만 `Read` 하며 도착분을 보존한다. 프레임 손상은 종전 분류 유지(빈 입력 `ArgumentException`, 프레임 중간 EOF `EndOfStreamException`, 헤더·와이어 불법·NonId 잔여 `InvalidDataException`).
 - **프레이밍** — 와이어에 길이 접두사를 넣지 않았다. `frameLength` 는 호출자(전송 계층) 소유이며, 기존 `byte[]` 경로의 바이트·NonId 길이 계약은 그대로다(ADR-0004·ADR-0006 불변 유지).
 - **생성기** — 모든 메시지에 `Serialize({T}, IBufferWriter<byte>)`·`Deserialize(ReadOnlySequence<byte>)` 오버로드를 추가 방출한다. 본문은 기존 `SerializerCache<T>` 델리게이트 호출이라 와이어 생성 로직은 여전히 한 곳이다(파생 타입 숨김 때문에 `ReadOnlySequence` 쪽만 `new`).
 - **이름 결정** — `Stream` 진입점을 `Deserialize(Stream)` 로 두면 `Deserialize<T>(null!)` 같은 기존 호출이 `byte[]` 오버로드와 모호해져(CS0121 — 소스 호환성 파괴) `DeserializeFromStream` 으로 분리했다.
-- **할당 실측** — 1MB 페이로드에서 sink 경로의 스레드 할당 증가 **0바이트**, 기존 `byte[]` 경로 ≥1MB, 두 프레임 바이트 동일.
+- **할당 실측** — 1MB 페이로드에서 프레임 바이트는 두 경로가 동일하다. 할당은 조건에 따라 다르다: **pool 더운 상태 + sink 용량 확보**(`ArrayBufferWriter<byte>(1MB + 4096)`)에서 원자적 경로 **0바이트**, 기본 크기 `ArrayBufferWriter` 는 목적지 자체 성장분 4,194,384바이트, 기존 `byte[]` 경로 1,048,816바이트.
 
 ### MP-F07 — 생성기 IDE 경험
 
@@ -25,7 +37,7 @@
 - **Incremental generator** — 이미 `IIncrementalGenerator` + `ForAttributeWithMetadataName` 이므로 전환 없음 → 지원 SDK/Roslyn 최소 버전 영향 없음(`RoslynAnalyzerApiVersion` 4.3.0 유지).
 
 - **문서** — `Feature-Spec` F17·F18 및 스트리밍 행, `Public-API`(스트리밍 표·진단 위치 절·MessageSerializer 표 2행), 신규 [ADR-0014](../05-Decisions/ADR-0014-streaming-entry-points.md), README(3.6.0·스트리밍절), `skills/messageprotocol/SKILL.md`, `Packages.md` 버전, 본 Changelog.
-- **검증** — `MessageProtocol.sln` 빌드 경고 0·오류 0, `MessageProtocol.Tests` net8.0·net9.0 각각 **530 통과·실패 0·건너뜀 0**(499 → +23 F03 → +8 F07). 골든 카탈로그·기존 와이어 무변경. 되돌림 프로브 3건: ① sink 송신을 `SerializePooled`+`Write` 로 되돌리면 1MB 할당 테스트 실패, ② 진단 위치를 타입 `Location` 으로 되돌리면 스쿼글 텍스트 단언 5건 실패, ③ descriptor 를 릴리스 노트에 올리지 않으면 카탈로그 테스트 실패.
+- **검증** — `MessageProtocol.sln` 빌드 경고 0·오류 0, `MessageProtocol.Tests` net8.0·net9.0 각각 **532 통과·실패 0·건너뜀 0**(499 → +23 F03 → +8 F07 → +2 (13) 라운드). 골든 카탈로그·기존 와이어 무변경. 되돌림 프로브 3건: ① sink 송신의 원자성을 빼면(저수준 writer 로 직접 쓰기) `Streaming_serialize_leaves_the_sink_untouched_when_serialization_fails` 실패, ② 진단 위치를 타입 `Location` 으로 되돌리면 스쿼글 텍스트 단언 7건 실패, ③ descriptor 를 릴리스 노트에 올리지 않으면 카탈로그 테스트 실패.
 
 ## 2026-11-30 (11) (L 기능 · Wave 2 · 리뷰 N1~N6 수정 · 3.5.0)
 

@@ -13,6 +13,9 @@ namespace MessageProtocol.Serialize
     /// Bytes read for a frame are retained in a pooled buffer across calls, so a stream that returns fewer bytes than
     /// requested (a live connection) loses nothing. A completed frame is deserialized and its bytes are released before the
     /// method returns; a deserialization failure also consumes that frame's bytes, leaving the reader at the next boundary.
+    /// A closed stream (read returns 0) is reported as <see cref="DeserializeStatus.NeedMoreData"/>, not as an error: this reader
+    /// cannot tell end-of-stream from "nothing arrived yet". Track the transport's completion yourself (socket close, EOF on the
+    /// owning connection) to distinguish them; a frame the stream never completes stays pending.
     /// </remarks>
     public sealed class MessageStreamReader : IDisposable
     {
@@ -43,8 +46,9 @@ namespace MessageProtocol.Serialize
 
         /// <summary>
         /// Tries to read and deserialize one frame of exactly <paramref name="frameLength"/> bytes. Returns
-        /// <see cref="DeserializeStatus.NeedMoreData"/> when the stream has no more bytes yet; the bytes already read are kept,
-        /// so the next call resumes the same frame. The same <paramref name="frameLength"/> must be passed until the frame completes.
+        /// <see cref="DeserializeStatus.NeedMoreData"/> when the stream has no more bytes yet — including when the stream has
+        /// reached EOF, which this reader cannot distinguish from a delay; the bytes already read are kept, so the next call
+        /// resumes the same frame. The same <paramref name="frameLength"/> must be passed until the frame completes.
         /// </summary>
         public DeserializeStatus TryReadFrame<T>(int frameLength, out T message) where T : IMessageSerializable<T>
         {

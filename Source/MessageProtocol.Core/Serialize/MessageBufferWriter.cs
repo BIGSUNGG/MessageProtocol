@@ -11,6 +11,11 @@ namespace MessageProtocol.Serialize
     /// Forward-only byte writer. The default mode rents from ArrayPool and grows automatically; the sink mode
     /// (<see cref="Create(IBufferWriter{byte}, int)"/>) writes straight into a caller-owned <see cref="IBufferWriter{T}"/>
     /// and keeps no frame-sized buffer of its own.
+    /// Sink mode commits a chunk as soon as it fills, so it is <b>not</b> all-or-nothing: a serialization that fails
+    /// after the first committed chunk leaves a partial frame in the sink. The caller owns the frame boundary and must
+    /// discard that frame as a unit (its declared frame length tells the receiver the bytes are incomplete).
+    /// <see cref="MessageSerializer.Serialize{T}(T, IBufferWriter{byte})"/> is the atomic alternative — it writes the
+    /// finished frame in one call and leaves the sink untouched on failure.
     /// Writes little-endian fixed-width primitives plus length-prefixed strings and byte segments.
     /// </summary>
     public ref struct MessageBufferWriter
@@ -82,7 +87,11 @@ namespace MessageProtocol.Serialize
         /// <summary>
         /// Creates a writer that writes straight into <paramref name="sink"/> instead of renting a frame-sized buffer:
         /// the caller keeps ownership of the destination and payload bytes are copied at most once from their source.
-        /// Call <see cref="Complete"/> after a successful frame; <see cref="Dispose"/> discards an uncommitted tail.
+        /// Call <see cref="Complete"/> after a successful frame; <see cref="Dispose"/> discards only the uncommitted tail.
+        /// <b>Not atomic:</b> chunks fill up and go to <paramref name="sink"/> during serialization, so a failure can
+        /// leave the already-committed prefix of the aborted frame behind. The caller owns framing and must discard the
+        /// partial frame at the boundary where it started before writing the next one. Use
+        /// <see cref="MessageSerializer.Serialize{T}(T, IBufferWriter{byte})"/> when a failed call must leave nothing.
         /// </summary>
         /// <param name="sink">Destination buffer writer (a PipeWriter, ArrayBufferWriter or similar).</param>
         /// <param name="maxNestingDepth">Nesting depth limit — same contract as <see cref="Create(int, int)"/>.</param>
@@ -600,8 +609,9 @@ namespace MessageProtocol.Serialize
         }
 
         /// <summary>
-        /// Releases the rented buffer. A streaming writer keeps no frame buffer: an uncommitted sink chunk is discarded
-        /// (call <see cref="Complete"/> first for a successful frame), so a failed serialization never commits a partial tail.
+        /// Releases the rented buffer. A streaming writer keeps no frame buffer: only the uncommitted tail is discarded
+        /// (call <see cref="Complete"/> first for a successful frame). Chunks committed before a failure stay in the sink
+        /// — the caller discards the partial frame by frame boundary; see <see cref="Create(IBufferWriter{byte}, int)"/>.
         /// </summary>
         public void Dispose()
         {

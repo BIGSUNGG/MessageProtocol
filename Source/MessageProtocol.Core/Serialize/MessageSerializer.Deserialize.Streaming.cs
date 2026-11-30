@@ -67,6 +67,9 @@ namespace MessageProtocol.Serialize
         /// length prefix). When the sequence holds fewer bytes, nothing is parsed and <see cref="DeserializeStatus.NeedMoreData"/>
         /// is returned with <paramref name="bytesNeeded"/>; when it holds at least that many, exactly the first
         /// <paramref name="frameLength"/> bytes are parsed and the rest (a following frame) is left to the caller.
+        /// A declared length above the maximum frame size is a caller bug and throws
+        /// <see cref="ArgumentOutOfRangeException"/> before any state is reported, so <paramref name="bytesNeeded"/> stays a
+        /// within-cap count.
         /// </summary>
         public static DeserializeStatus TryDeserialize<T>(
             ReadOnlySequence<byte> data,
@@ -75,6 +78,7 @@ namespace MessageProtocol.Serialize
             out long bytesNeeded) where T : IMessageSerializable<T>
         {
             if (frameLength <= 0) throw new ArgumentOutOfRangeException(nameof(frameLength), frameLength, "Frame length must be positive.");
+            if (frameLength > MaxFrameBytes) throw new ArgumentOutOfRangeException(nameof(frameLength), frameLength, $"Frame length must not exceed {MaxFrameBytes} bytes.");
             if (data.Length < frameLength)
             {
                 message = default!;
@@ -87,7 +91,7 @@ namespace MessageProtocol.Serialize
             return DeserializeStatus.Success;
         }
 
-        /// <summary>object dispatch variant of <see cref="TryDeserialize{T}(ReadOnlySequence{byte}, int, out T, out long)"/>.</summary>
+        /// <summary>object dispatch variant of <see cref="TryDeserialize{T}(ReadOnlySequence{byte}, int, out T, out long)"/> — same frame-size cap.</summary>
         public static DeserializeStatus TryDeserialize(
             ReadOnlySequence<byte> data,
             int frameLength,
@@ -95,6 +99,7 @@ namespace MessageProtocol.Serialize
             out long bytesNeeded)
         {
             if (frameLength <= 0) throw new ArgumentOutOfRangeException(nameof(frameLength), frameLength, "Frame length must be positive.");
+            if (frameLength > MaxFrameBytes) throw new ArgumentOutOfRangeException(nameof(frameLength), frameLength, $"Frame length must not exceed {MaxFrameBytes} bytes.");
             if (data.Length < frameLength)
             {
                 message = null;

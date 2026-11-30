@@ -6,9 +6,13 @@ namespace MessageProtocol.Serialize
     public static partial class MessageSerializer
     {
         /// <summary>
-        /// Generic streaming serialize: writes the frame straight into <paramref name="bufferWriter"/> through a
-        /// <see cref="MessageBufferWriter"/> sink, so no frame-sized intermediate byte[] is rented or copied.
-        /// The bytes are identical to <see cref="Serialize{T}(T)"/>. The sink receives a completed frame, or nothing on failure.
+        /// Generic sink serialize: the frame is built in a pooled scratch buffer and copied into
+        /// <paramref name="bufferWriter"/> in one write once it is complete, so a serialization failure leaves
+        /// <b>no bytes</b> in the sink. The bytes are identical to <see cref="Serialize{T}(T)"/>. The scratch buffer
+        /// comes from <c>ArrayPool&lt;byte&gt;.Shared</c> and is returned, so steady-state calls (sink capacity already
+        /// reserved) allocate nothing on the GC heap; the frame is copied exactly once into the sink.
+        /// For the caller-committed streaming path — chunks reach the sink as they fill, so an aborted frame can leave
+        /// its already-committed prefix behind — use <see cref="MessageBufferWriter.Create(IBufferWriter{byte}, int)"/>.
         /// </summary>
         /// <param name="message">Message instance (must not be null).</param>
         /// <param name="bufferWriter">Destination (PipeWriter, ArrayBufferWriter, …). It stays caller-owned.</param>
@@ -19,15 +23,15 @@ namespace MessageProtocol.Serialize
             var serialize = SerializerCache<T>.Serialize;
             if (serialize is null) ThrowMissingSerialize<T>();
 
-            var writer = MessageBufferWriter.Create(bufferWriter);
+            var writer = MessageBufferWriter.Create();
             try
             {
                 serialize!(message, ref writer);
-                writer.Complete();
+                // The frame is complete; a failed serialization throws before this line and the sink stays untouched.
+                bufferWriter.Write(writer.WrittenReadOnlySpan);
             }
             finally
             {
-                // Discards an uncommitted tail: a failed frame must not leave a half-written chunk in the sink.
                 writer.Dispose();
             }
         }
@@ -38,17 +42,22 @@ namespace MessageProtocol.Serialize
             Serialize(ProtocolScope.Default, message, bufferWriter);
         }
 
+        /// <summary>
+        /// Scope-aware object dispatch with the same all-or-nothing sink contract as the generic overload:
+        /// the finished frame is written in one call, so a failure leaves no partial frame in
+        /// <paramref name="bufferWriter"/>.
+        /// </summary>
         internal static void Serialize(ProtocolScope scope, object message, IBufferWriter<byte> bufferWriter)
         {
             if (message is null) throw new ArgumentNullException(nameof(message));
             if (bufferWriter is null) throw new ArgumentNullException(nameof(bufferWriter));
             var invoker = GetWriterInvoker(scope, message.GetType());
 
-            var writer = MessageBufferWriter.Create(bufferWriter);
+            var writer = MessageBufferWriter.Create();
             try
             {
                 invoker(message, ref writer);
-                writer.Complete();
+                bufferWriter.Write(writer.WrittenReadOnlySpan);
             }
             finally
             {
