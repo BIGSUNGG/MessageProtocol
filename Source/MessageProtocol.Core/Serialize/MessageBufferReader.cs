@@ -20,12 +20,17 @@ namespace MessageProtocol.Serialize
         public const int DefaultMaxNestingDepth = 64;
 
         /// <summary>
-        /// Default element-count limit applied by <see cref="ReadCollectionLength"/> to every collection member — arrays,
-        /// <see cref="System.Collections.Generic.List{T}"/> and the 3.4.0 Dictionary/HashSet members alike. A frame can claim a
-        /// huge count with a few bytes; the count is checked against this limit before anything is allocated, so corruption
-        /// fails fast instead of trying to allocate (ADR-0012). Raise it per reader via
-        /// <see cref="MessageBufferReader(ReadOnlySpan{byte}, int, int)"/> for legitimately larger collections; a frame above the
-        /// limit always throws <see cref="System.IO.InvalidDataException"/>.
+        /// Default element-count limit applied by <see cref="ReadCollectionLength"/> to collection members whose elements are
+        /// not a single fixed wire byte — arrays of anything but <c>byte</c>/<c>sbyte</c>, <c>List&lt;T&gt;</c> of those, and the
+        /// 3.4.0 Dictionary/HashSet members. A frame can claim a huge count with a few bytes; the count is
+        /// checked against this limit before anything is allocated, so corruption fails fast instead of trying to allocate
+        /// (ADR-0012). Raise it per reader via <see cref="MessageBufferReader(ReadOnlySpan{byte}, int, int)"/> for legitimately
+        /// larger collections; a frame above the limit always throws <see cref="System.IO.InvalidDataException"/>.
+        /// <para>
+        /// Collections of a single fixed wire byte (<c>byte[]</c>, <c>sbyte[]</c>, <c>List&lt;byte&gt;</c>) do <b>not</b> use this
+        /// limit: their count cannot amplify allocation beyond the frame length, so the frame bounds them instead
+        /// (<see cref="ReadFrameBoundedCollectionLength"/>).
+        /// </para>
         /// </summary>
         public const int DefaultMaxCollectionLength = 1_000_000;
 
@@ -268,10 +273,44 @@ namespace MessageProtocol.Serialize
         /// Reads the element count of a collection member (array, List, Dictionary, HashSet), applying the same null and
         /// negative policy as the string length prefix: -1 means null, any other negative value is corrupt, and a count above
         /// <see cref="MaxCollectionLength"/> is rejected **before** anything is allocated (ADR-0012). Every generated
-        /// collection read goes through this member, so the limit protects all collection shapes (MP-SEC-002).
+        /// collection read whose elements are not a single fixed wire byte goes through this member, so the limit protects those
+        /// collection shapes (MP-SEC-002). Byte-element collections use <see cref="ReadFrameBoundedCollectionLength"/> instead.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int ReadCollectionLength()
+        {
+            int length = ReadCollectionPrefix();
+            if (length > _maxCollectionLength)
+            {
+                ThrowCollectionLengthExceedsMax(length, _maxCollectionLength);
+            }
+
+            return length;
+        }
+
+        /// <summary>
+        /// Reads the element count of a collection whose elements are one fixed wire byte — <c>byte[]</c>, <c>sbyte[]</c>,
+        /// <c>List&lt;byte&gt;</c>, <c>List&lt;sbyte&gt;</c>, and the <c>Memory&lt;byte&gt;</c>/<c>ReadOnlyMemory&lt;byte&gt;</c>
+        /// forms of those. Null and negative prefixes follow the same policy as <see cref="ReadCollectionLength"/>, but the count
+        /// is accepted up to the bytes left in the frame instead of <see cref="MaxCollectionLength"/>.
+        /// <para>
+        /// The cap cannot bound allocation here: the generated read drains the elements out of the frame itself, so a count above
+        /// the remaining bytes fails as <see cref="EndOfStreamException"/> before anything is allocated, and the allocation is
+        /// never larger than the frame the receiver already holds. Applying the count cap to these two element types rejected
+        /// legal large binary payloads (a 1,000,000+ byte array crossing the 1,000,000-element default), which is the 3.6.3
+        /// regression this member fixes in 3.6.4. Every other element type keeps the cap, because there the count is not bounded
+        /// by the frame.
+        /// </para>
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int ReadFrameBoundedCollectionLength()
+        {
+            return ReadCollectionPrefix();
+        }
+
+        // -1 is null and any other negative value is corrupt for every collection shape; only the count cap differs by caller.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        int ReadCollectionPrefix()
         {
             int length = ReadInt32();
             if (length == MessageProtocol.MessageWireFormat.NullSizedPayloadLength)
@@ -282,11 +321,6 @@ namespace MessageProtocol.Serialize
             if (length < 0)
             {
                 throw new InvalidDataException("Collection length prefix is negative but not -1. The payload is corrupt.");
-            }
-
-            if (length > _maxCollectionLength)
-            {
-                ThrowCollectionLengthExceedsMax(length, _maxCollectionLength);
             }
 
             return length;

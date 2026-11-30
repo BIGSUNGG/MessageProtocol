@@ -80,11 +80,12 @@ ID 값 범위: `0 .. 2^24-1`. 해시 ID(id 생략)는 `MessageIdHash.FromFullNam
 | ---- | ------ |
 | `ReadVarInt()` / `ReadVarUInt()` | 5번째 바이트(index 4)의 값이 `0x0F` 초과(상위 4비트 또는 계속 비트) → `InvalidDataException` |
 | `ReadVarLong()` / `ReadVarULong()` | 10번째 바이트(index 9)의 값이 `0x01` 초과(계속 비트 포함) → `InvalidDataException` |
-| `ReadCollectionLength()` | `int32` 접두사를 읽어 `-1`(null)·유효 개수를 돌려준다. 음수(≠-1) 또는 `MaxCollectionLength` 초과 → `InvalidDataException`. 생성 코드의 **모든** 컬렉션 읽기(`Dictionary`·`HashSet`·`T[]`·`List<T>`)가 이 메서드를 쓴다 |
+| `ReadCollectionLength()` | `int32` 접두사를 읽어 `-1`(null)·유효 개수를 돌려준다. 음수(≠-1) 또는 `MaxCollectionLength` 초과 → `InvalidDataException`. 생성 코드의 컬렉션 읽기 중 **원소가 1바이트 고정이 아닌** 모든 형태(`Dictionary`·`HashSet`·`string[]`·`int[]`·`List<T>` 등)가 이 메서드를 쓴다 |
+| `ReadFrameBoundedCollectionLength()` | 같은 접두사를 읽되 **개수 상한을 적용하지 않는다** — `-1`(null)·음수(≠-1) 거부 정책만 동일. 생성 코드의 `byte[]`·`sbyte[]`·`List<byte>`·`List<sbyte>` 읽기가 쓴다. 원소가 1바이트 고정이라 할당이 프레임 잔여 바이트로 이미 제한되므로 상한이 막을 증폭이 없다(3.6.4) |
 | `MessageBufferReader(span, maxNestingDepth, maxCollectionLength)` | 개수 상한을 리더 단위로 조정 (`0` 이하 → `ArgumentOutOfRangeException`) |
 | `DefaultMaxCollectionLength` / `MaxCollectionLength` | 기본 상한 `1_000_000` 과 인스턴스 상한 |
 
-개수 상한은 **할당 전에** 검사하며 **모든** 컬렉션 형태에 적용된다(위조 접두사로 거대 할당 유도 차단, audit MP-SEC-002 · 3.6.3). 3.6.2 이하에서 `T[]`·`List<T>` 는 이 상한을 소급받지 않았으므로, 상한을 넘는 배열/List 프레임은 3.6.3 에서 `InvalidDataException` 으로 거부된다 — 정당하게 100만 개를 넘는 컬렉션을 쓰는 소비자는 리더 상한을 올린다.
+개수 상한은 **할당 전에** 검사하며 원소가 1바이트 고정이 아닌 **모든** 컬렉션 형태에 적용된다(위조 접두사로 거대 할당 유도 차단, audit MP-SEC-002 · 3.6.3). 3.6.2 이하에서 `T[]`·`List<T>` 는 이 상한을 소급받지 않았으므로, 상한을 넘는 배열/List 프레임은 3.6.3 에서 `InvalidDataException` 으로 거부된다 — 정당하게 100만 개를 넘는 컬렉션을 쓰는 소비자는 리더 상한을 올린다. **바이트 배열은 예외다**: `byte[]`·`sbyte[]`·`List<byte>`·`List<sbyte>` 는 프레임 잔여 바이트로만 제한되므로 1,000,000개를 넘어도 그대로 왕복한다(3.6.3 이 이들을 상한에 넣어 1MB+ 바이너리 페이로드를 거부한 회귀를 3.6.4 가 되돌렸다 — DS_RPC 파라미터가 전부 `byte[]` 다).
 
 ## 계약 인터페이스
 

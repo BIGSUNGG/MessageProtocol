@@ -13,20 +13,6 @@ namespace MessageProtocol.Tests;
 public class CollectionGuardTests
 {
     [Fact]
-    public void fixed_size_array_length_above_the_default_cap_throws_before_allocation()
-    {
-        // MP-SEC-002: arrays read their length through ReadCollectionLength, so the cap rejects an oversized prefix before
-        // the remaining-buffer check sees it (that check is covered by the within-cap shapes test below).
-        byte[] bytes = MessageSerializer.Serialize(new AllTypesMessage { Blob = new byte[] { 1, 2, 3 } });
-        // Blob length prefix (3) + payload pattern
-        int offset = FindPattern(bytes, new byte[] { 3, 0, 0, 0, 1, 2, 3 });
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), MessageBufferReader.DefaultMaxCollectionLength + 1);
-
-        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<AllTypesMessage>(bytes));
-        Assert.Contains("exceeds the maximum of 1000000", ex.Message);
-    }
-
-    [Fact]
     public void fixed_size_list_count_above_the_default_cap_throws_before_allocation()
     {
         // MP-SEC-002: List<byte-count> takes the same path, so the cap applies to the List read as well.
@@ -49,6 +35,90 @@ public class CollectionGuardTests
 
         var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<AllTypesMessage>(bytes));
         Assert.Contains("exceeds the maximum of 1000000", ex.Message);
+    }
+
+    [Fact]
+    public void fixed_size_array_length_above_the_default_cap_throws_before_allocation()
+    {
+        // MP-SEC-002: a fixed-size array of a multi-byte element reads its length through ReadCollectionLength, so the cap
+        // rejects an oversized prefix before the remaining-buffer check sees it (that check is covered by the within-cap
+        // shapes test below). The element is int, not byte: byte[]/sbyte[] are frame-bounded since 3.6.4, and int[] exists in
+        // the fixtures only as a nested member (the golden catalog is frozen, so a new top-level int[] member is not an option).
+        byte[] bytes = MessageSerializer.Serialize(
+            new JaggedArrayMessage { Grid = new[] { new int[MessageBufferReader.DefaultMaxCollectionLength + 1] } });
+
+        var ex = Assert.Throws<InvalidDataException>(() => MessageSerializer.Deserialize<JaggedArrayMessage>(bytes));
+        Assert.Contains("exceeds the maximum of 1000000", ex.Message);
+    }
+
+    [Fact]
+    public void byte_array_payload_above_the_default_cap_round_trips()
+    {
+        // 3.6.3 regression: the count cap covered byte[] too, so a legal 1 MB+ binary payload — DS_RPC serializes every call
+        // parameter as byte[] — was rejected as a corrupt frame and the session dropped. One fixed wire byte per element is
+        // bounded by the frame the receiver already holds, so this payload must round-trip whatever DefaultMaxCollectionLength is.
+        byte[] payload = new byte[1_500_000];
+        for (int i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)(i * 31);
+        }
+
+        byte[] frame = MessageSerializer.Serialize(new AllTypesMessage { Blob = payload });
+        Assert.True(
+            frame.Length > MessageBufferReader.DefaultMaxCollectionLength,
+            "The frame must actually exceed the element-count cap, otherwise this is not the regression.");
+
+        var roundTrip = MessageSerializer.Deserialize<AllTypesMessage>(frame);
+
+        Assert.Equal(payload.Length, roundTrip.Blob!.Length);
+        Assert.Equal(payload, roundTrip.Blob);
+    }
+
+    [Fact]
+    public void byte_list_payload_above_the_default_cap_round_trips()
+    {
+        // Same exemption on the List/IList<byte> read (the non-CollectionsMarshal bulk branch for IList<byte>), which is the
+        // other shape a binary payload travels in.
+        var codes = new List<byte>(1_500_000);
+        for (int i = 0; i < 1_500_000; i++)
+        {
+            codes.Add((byte)(i * 7));
+        }
+
+        byte[] frame = MessageSerializer.Serialize(new AllTypesMessage { Codes = codes });
+        Assert.True(frame.Length > MessageBufferReader.DefaultMaxCollectionLength);
+
+        var roundTrip = MessageSerializer.Deserialize<AllTypesMessage>(frame);
+
+        Assert.Equal(codes.Count, roundTrip.Codes!.Count);
+        Assert.Equal((IEnumerable<byte>)codes, roundTrip.Codes);
+    }
+
+    [Fact]
+    public void only_byte_element_collections_skip_the_count_cap()
+    {
+        // The element-type rule pinned at the emission site: the fixtures hold no sbyte[]/List<sbyte> member and no top-level
+        // List<byte> either (a new fixture member would change the golden catalog), and GeneratorProbe compiles the emitted code,
+        // so a reader method that does not exist fails here as well.
+        var (diagnostics, generated) = GeneratorProbe.Run("""
+            [Message(MessageKind.Standalone, 1)]
+            public partial class ByteElementProbe
+            {
+                public byte[]? Bytes { get; set; }
+                public sbyte[]? SBytes { get; set; }
+                public List<byte>? ByteList { get; set; }
+                public List<sbyte>? SByteList { get; set; }
+                public int[]? Ints { get; set; }
+                public List<int>? IntList { get; set; }
+                public string[]? Texts { get; set; }
+            }
+            """);
+
+        Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("MSGPROT"));
+        // byte[]/sbyte[] (bulk array reads) and List<byte>/List<sbyte> (bulk list reads) skip the cap...
+        Assert.Equal(4, CountOccurrences(generated, "reader.ReadFrameBoundedCollectionLength()"));
+        // ...while int[], List<int> and string[] keep it (MP-SEC-002 intent).
+        Assert.Equal(3, CountOccurrences(generated, "reader.ReadCollectionLength()"));
     }
 
     [Fact]
@@ -269,5 +339,15 @@ public class CollectionGuardTests
             if (data.AsSpan(i, pattern.Length).SequenceEqual(pattern)) return i;
         }
         throw new InvalidOperationException("Test fixture wire pattern not found.");
+    }
+
+    static int CountOccurrences(string text, string value)
+    {
+        int count = 0;
+        for (int i = text.IndexOf(value, StringComparison.Ordinal); i >= 0; i = text.IndexOf(value, i + value.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+        return count;
     }
 }
