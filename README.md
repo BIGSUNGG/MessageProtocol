@@ -4,7 +4,7 @@ A source-generated binary message serialization library for .NET, built for game
 
 - **Targets:** `netstandard2.1` (Unity-compatible) and `net6.0+`
 - **Wire format:** compact binary headers (1–7 bytes) + little-endian payload, strict UTF-8 strings
-- **Version:** 3.6.0
+- **Version:** 3.6.1
 
 ## Packages
 
@@ -26,7 +26,7 @@ Core runtime only:
 dotnet add package MessageProtocol.Core
 ```
 
-**Unity:** the Unity Package Manager doesn't consume NuGet directly — restore the NuGet packages into your project (e.g. NuGetForUnity or a local folder feed) or copy the built DLLs (target `netstandard2.1`) and reference them. Since 3.2.0 the generator references Roslyn 4.3 — the version bundled with Unity 6 — so the standard packages work in Unity without special builds (3.1.0 and earlier shipped a newer Roslyn reference that Unity silently skips). See [Compatibility](#compatibility) for the Unity code-generation profile.
+**Unity:** the Unity Package Manager doesn't consume NuGet directly — restore the NuGet packages into your project (e.g. NuGetForUnity or a local folder feed) or copy the built DLLs (target `netstandard2.1`) and reference them. Since 3.2.0 the generator references Roslyn 4.3 — the version bundled with Unity 6 — so the standard packages work in Unity without special builds (3.1.0 and earlier shipped a newer Roslyn reference that Unity silently skips). Both packages ship `unity~/link.xml`, which keeps the runtime alive under managed stripping; copy it into `Assets/` and add a link.xml for your own message types — see the [Unity integration guide](Document/Guides/Unity-Integration.md). See [Compatibility](#compatibility) for the Unity code-generation profile.
 
 ## Requirements
 
@@ -508,13 +508,14 @@ The implementation maintains these properties on hot paths (verified by benchmar
 - Targets `netstandard2.1` + `net6.0` — Unity-compatible.
 - `ModuleInitializer` polyfill included for older toolchains.
 - Tests run on `net8.0` and `net9.0`; the netstandard2.1 fallback profile is executed (not just text-asserted) via the NetStandardFixtures project.
+- **IL2CPP / managed stripping:** each package ships `unity~/link.xml` (runtime preserved whole, because registration has reflection fallbacks the linker cannot see). Consumer message types need their own manifest — `MessageProtocol.UnityLink` generates it from a built assembly and checks coverage; `scripts/check-unity-linkxml` gates the shipped file. Real IL2CPP behaviour is verified in the UniNet sandbox, not in this repository's CI. Details: [Unity integration guide](Document/Guides/Unity-Integration.md).
 
 ## Repository
 
 | Path | Contents |
 | ---- | -------- |
 | `Source/` | Product code — Core (runtime), CodeGenerator (analyzer), MessageProtocol (meta package), Shared (wire rules) |
-| `Test/` | Spec-based unit tests · BenchmarkDotNet benchmarks · netstandard2.1 fixtures |
+| `Test/` | Spec-based unit tests · BenchmarkDotNet benchmarks · netstandard2.1 fixtures · `MessageProtocol.UnityLink` (Unity link.xml generator/checker) |
 | `Sandbox/` | Executable acceptance scenarios (42 checks; exit code 0 on pass): round-trips, dispatch, generics, depth guards, trust-boundary rejections |
 | `Document/` | Documentation vault — start at `Document/01-Overview/Home.md`; feature spec (`02-Architecture/Feature-Spec.md`), public API reference (`03-Reference/Public-API.md`), performance baseline (`03-Reference/Performance-Baseline.md`) |
 | `Legacy/` | v1 reference implementation (read-only) |

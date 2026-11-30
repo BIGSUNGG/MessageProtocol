@@ -2,6 +2,29 @@
 
 문서 변경 기록. 최신이 위.
 
+## 2026-11-30 (14) (L ¾í · Wave 4 · MP-F04 · MP-F06 정책 종결 · 3.6.1)
+
+MP-F04 는 **배포 산출물**을 추가했다 — 공개 API·와이어·생성 코드 바이트는 불변. MP-F06 은 **구현하지 않고 정책으로 종결**했다(전송 계층 중복 회피).
+
+### MP-F04 — Unity 링커 산출물(`link.xml`·IL2CPP)
+
+- **패키지 산출물** — `MessageProtocol`·`MessageProtocol.Core` nupkg 에 `unity~/link.xml` 을 동봉한다(정본 `Source/MessageProtocol/link.xml`). 내용은 `<assembly fullname="MessageProtocol.Core" preserve="all" />` 한 줄 — 등록·해석의 리플렉션 폴백은 필요한 멤버를 정적으로 알 수 없어 어셈블리 전체 보존이 유일한 안전 최소다. `preserve` 생략 시 전체 보존이라는 암묵 규칙에 기대지 않도록 **명시**했다.
+- **소비자 매니페스트 도구** — 신규 `Test/MessageProtocol.UnityLink` (net8.0 exe, 공개 API 없음, 솔루션 미포함 — ContractSnapshot 과 같은 경계). 빌드된 소비자 어셈블리를 리플렉션해 `IMessageSerializable<>` 구현 타입 전수에 `preserve="all"` 타입 엔트리를 생성하고(`--out`), 스키마·전수 포함을 검사하며(`--check`), 배포 파일 스키마도 검사한다(`--validate`). 이름은 IL 규약(중첩 `+`→`/`, 제네릭 정의 `` `1 `` 유지), 닫힌 구성은 생성 모듈 초기화자의 정적 `RegisterGenericConstruction<>` 호출로 이미 보존되므로 넣지 않는다.
+- **자동 주입 없음** — MSBuild 타깃으로 소비자 빌드에 끼워 넣지 않았다(Unity 는 MSBuild 를 돌리지 않는다). 명시적 1회 명령이다.
+- **검증 스크립트** — `scripts/check-unity-linkxml`(+`.cmd`): 배포 파일 스키마 → Tests+NetStandardFixtures 매니페스트 생성 → `--check` 전수 포함.
+- **가이드** — [Unity 연동 가이드](../Guides/Unity-Integration.md) — 설치 3경로, UPM 호환 배치(`Packages/com.ds.messageprotocol/` + `package.json` + `RoslynAnalyzer` 라벨), link.xml 2개 운용, 증상별 진단, 보증/비보증 표.
+- **버전** — **3.6.1 (patch)**: 소비자 코드 재컴파일 이유가 없다(선례 3.2.1).
+
+검증: 빌드 경고 0·오류 0, `MessageProtocol.Tests` net8.0·net9.0 각각 **543 통과·실패 0·건너뜀 0**(532 → +11). 스크립트 실측 `link.xml covers all 74 message types in 2 assembl(y/ies)`. 되돌림 프로브: 생성 매니페스트에서 타입 엔트리를 지우면 누락 탐지 테스트가 실패한다 — 초���의 "어셈블리 속성 생략 = 전체 보존" 오판을 이 프로브가 실제로 잡았다(수정: 자식이 있으면 컨테이너로 간주). **한계: 실제 IL2CPP 스트리핑 빌드는 저장소 CI 범위 밖** — Unity 배치모드가 없어 UniNet 샌드박스에서 수동 검증한다.
+
+### MP-F06 — 압축: 구현하지 않음(정책 종결)
+
+- **결정** — DS_Communication 이 파이프라인 계층 압축을 이미 제공한다(3.1.0 `CompressionEnabled`, 기본 false, Brotli Fastest, `CompressionThresholdBytes` 512, `MaxDecompressedFrameBytes` 4MB, 와이어 길이 접두사 상위 비트). MP 레벨 압축은 같은 일을 두 계층에서 하는 중복이므로 **구현하지 않는다**(하향 구현 원칙).
+- **기록** — Feature-Spec 신규 F20 이 결정과 링크를 고정하고, 같은 문서 「범위 밖」의 "압축" 항목과 일치함을 명시했다. 코드·플래그 비트·진입점 변경 0.
+
+- **문서** — 신규 [ADR-0015](../05-Decisions/ADR-0015-unity-link-xml-artifact.md)·[Unity 연동 가이드](../Guides/Unity-Integration.md), Feature-Spec F19·F20, README(3.6.1·Unity 링커 문단·Compatibility), `Packages.md`(버전·pack 표·IL2CPP 항목), `CONTEXT.md`(버전·F1–F20·Test 도구), `skills/messageprotocol/SKILL.md`(Unity 절), 본 Changelog.
+- **보고** — `.crew/audit/lfeat/MP_wave4_report.md`.
+
 ## 2026-11-30 (13) (L 기능 · Wave 3 · 리뷰 F1~F6 수정)
 
 리뷰(`.crew/reviews/lwave3-MP.md`) BLOCK F1 은 공개 계약이 거짓이었던 사안이다: `Serialize(…, IBufferWriter<byte>)` 가 "실패 시 sink 에 아무것도 남기지 않는다"고 적혀 있었지만 sink 모드 writer 가 청크를 차는 대로 `Advance` 하므로 4KB 를 넘긴 뒤 실패하면 앞부분이 남았고, 그 실패 모드를 잡는다고 이름 붙은 테스트는 4바이트만 써서 첫 청크에 머물러 늘 통과했다. 계약을 문서로 약하게 만들지 않고 **구현을 계약에 맞췄다**. 와이어·골든·기존 진입점 바이트는 불변.

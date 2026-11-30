@@ -3,7 +3,7 @@ project: DS_MessageProtocol
 type: context
 status: stable
 tags: [ai, context]
-updated: 2026-09-30
+updated: 2026-11-30
 ---
 
 # CONTEXT — DS_MessageProtocol
@@ -20,7 +20,7 @@ updated: 2026-09-30
 - 문서 vault 루트: `Document/` (이 폴더가 Obsidian Vault)
 - 솔루션: `MessageProtocol.sln`
 - 제품: `Source/` (Core · CodeGenerator · MessageProtocol · Shared)
-- 테스트: `Test/` (MessageProtocol.Tests `net8.0;net9.0` · NetStandardFixtures `netstandard2.1` — `CollectionsMarshal` 이 없는 Unity 호환 프로필에서 생성된 폴백 코드를 실행으로 검증하는 픽스처 어셈블리 · Benchmarks `net9.0`)
+- 테스트: `Test/` (MessageProtocol.Tests `net8.0;net9.0` · NetStandardFixtures `netstandard2.1` — `CollectionsMarshal` 이 없는 Unity 호환 프로필에서 생성된 폴백 코드를 실행으로 검증하는 픽스처 어셈블리 · `MessageProtocol.UnityLink` `net8.0` — Unity link.xml 생성·정적 검증 도구 · Benchmarks `net9.0`)
 - 인수 조건: `Sandbox/MessageProtocol.Sandbox` (실행 시나리오, 통과 시 종료 코드 0)
 - 에이전트용 사용자 매뉴얼: `skills/messageprotocol/` (라이브러리 소비자 에이전트용 SKILL.md — 영어, pi·Codex·Claude Code 호환)
 - 참조 구현: `Legacy/` (v1 전체 + 구 문서 `Legacy/Document/`)
@@ -29,13 +29,13 @@ updated: 2026-09-30
 
 1. CONTEXT (지금)
 2. [GLOSSARY](./GLOSSARY.md)
-3. [Feature-Spec](../02-Architecture/Feature-Spec.md) — 지원 기능 스펙 (F1–F16)
+3. [Feature-Spec](../02-Architecture/Feature-Spec.md) — 지원 기능 스펙 (F1–F20)
 4. [Overview](../02-Architecture/Overview.md) (Architecture)
 5. [Packages](../03-Reference/Packages.md) · [Public-API](../03-Reference/Public-API.md)
 6. `05-Decisions/` ADR ([ADR-0001](../05-Decisions/ADR-0001-Rewrite-Bootstrap.md))
 7. [CONVENTIONS](./CONVENTIONS.md)
 
-## 패키지 요약 (3.5.0)
+## 패키지 요약 (3.6.1)
 
 | NuGet 패키지 | 설명 |
 | -------------- | ------ |
